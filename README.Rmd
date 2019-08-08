@@ -48,6 +48,7 @@ Optional flags:
 
 * --prefix          optional prefix for output file names
 * --inDir           option to specify directory containing sequence data
+* --outDir          option to specify directory for output files
 * --inputType       fq or fastqgz (defaults to fastqgz)
 * --useFullPrimer	  uses the full primer for counting reads rather than the trimmed primer
 * --alleleOrder     order of alleles output in locusTable file. Options are original (matches primer-probe file order) or alphabetical (default) 
@@ -70,7 +71,7 @@ If you prefer to run this through R then you can use the following example:
 
 ```{r count reads for amplicons, eval=FALSE}
 system2("perl",
-        args="AmpliconReadCounter.pl -p primerProbeFile.txt --files sampleFiles.txt")
+        args="AmpliconReadCounter.pl -p primerProbeFile.txt --files sampleFiles.txt --inDir samples")
 
 ```
   
@@ -98,6 +99,23 @@ head(singleSNP_locusTable)
 singleSNP_alleleReads[1:5,1:5]
 
 ```
+
+## Adjusting Read Counts
+
+This step is optional, but if run it does require that read correction factors were included in the primer probe file. If the primer probe file did not inlcude correction factors this step will generate errors.
+
+Some loci may have alleles that amplify unevenly which can result in allele ratios deviating from expectations. This can be due to allele-specific differences in amplification efficiency, amplification of off-target sequence that is counted towards one allele but not the other, or if the locus is a diverged duplicate (tetraploid but inherited disomically, and only one copy has a variant SNP).
+
+One method of dealing with this is to adjust the read counts to account for this uneven amplification and bring the allele reads back to expected ratios. GTscore uses the same read adjustment method as the GT-seq pipeline by Nate Campbell (https://github.com/GTseq). If off-target sequence is causing the bias then I suggest redesigning the bioinformatic probes whenever possible rather than relying on read count adjustment.
+
+```{r, eval=FALSE}
+singleSNP_alleleReads_adjusted<-correctReads(singleSNP_locusTable,singleSNP_alleleReads)
+
+#write to file
+write.table(singleSNP_alleleReads_adjusted,"singleSNP_alleleReads_adjusted.txt",quote=FALSE,sep="\t")
+
+```
+
 
 ## Genotyping
 

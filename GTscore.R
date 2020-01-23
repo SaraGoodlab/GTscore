@@ -8,135 +8,177 @@ library(ggplot2)
 library(pbapply)
 library(dplyr)
 
-#PolyGen is broken into two functions
-#The first function (polyGen) combines the locus table and read counts into a single file and submits to the second function
-#The second funtion (genoSetup) genotypes the data and returns the final genotypes to polyGen where it undergoes final formatting
-polyGen<-function(locusTable,readCounts,p_thresh=0.05,epsilon=0.01){
-  #remove correction factor column from locusTable (if present)
-  if("correctionFactors" %in% colnames(locusTable)){
-    locusTable<-locusTable %>% select(-correctionFactors)
+gt_check_ids <- function(ids, size, label) {
+  if (length(ids) != size || anyNA(ids) || any(!nzchar(ids))) {
+    stop(label, " must have a nonempty ID for every entry", call. = FALSE)
   }
-
-  #combine locus information and read counts into single table
-  combinedData<-cbind(locusTable,readCounts)
-  #pbapply has integrated progress bar, use apply if pbapply cannot be installed
-  results<-pbapply(combinedData,1,genoSetup,epsilon,p_thresh)
-  #results<-pbapply(combinedData,1,genoSetup,epsilon=0.01)
-  #results<-apply(combinedData,1,genoSetup,epsilon=0.01)
-  results<-t(results)
-  return(results)
+  if (anyDuplicated(ids)) {
+    stop("Duplicate ", label, ": ", paste(unique(ids[duplicated(ids)]), collapse = ", "), call. = FALSE)
+  }
 }
 
-genoSetup<-function(genoData,epsilon=0.01,p_thresh=0.05){
-  readList<-genoData[4:length(genoData)]
-  n_alleles<-strsplit(genoData[3],",")
-  n_alleles<-length(n_alleles[[1]])
-  #use numbers in place of actual alleles to allow haplotypes and other allele coding (indel, etc)
-  #convert back to actual alleles later
-  alleles=as.character(seq(1:n_alleles))
-  ploidy=as.numeric(genoData[2])
-  #set up possible genotypes
-  alleleList<-substr(alleles,1,n_alleles)
-  alleleList<-replicate(ploidy, alleleList) 
-  #convert to vector, then sort numerically and convert back to text
-  alleleList<-as.vector(alleleList)    
-  alleleList<-sort(as.numeric(alleleList))
-  alleleList<-as.character(alleleList)
-  genoCombos<-combn(alleleList,ploidy)
-  #print(genoCombos)
-  GenotypeList<-t(genoCombos)
-  possibleGenotypes<-unique(GenotypeList)
-  
-  #make conversion table for genotypes
-  realAlleles<-genoData[3]
-  realAllelesOrder<-unlist(strsplit(realAlleles,",",perl=TRUE))
-  
-  #make table to convert numeric genotype codes to real genotypes
-  numericGeno<-apply(possibleGenotypes,1,function(x) paste(x,collapse=","))
-  realGenotypes<-apply(possibleGenotypes,2,function(x) realAllelesOrder[as.numeric(x)])
-  realGeno<-apply(realGenotypes,1,function(x) paste(x,collapse=","))
-  genoConvert<-as.data.frame(t(rbind(numericGeno,realGeno)))
-  
-  #function to generate allele dosage for each genotype
-  generateDosage<-function(genos){
-    #split genotype into each allele for dosage assignment
-    #genoAlleles<-str_split_fixed(genos,",",2)
-    genoAlleles<-str_split(genos,",",simplify=TRUE)
-    
-    #function to count number of times each possible allele is present in each possible genotype
-    genoDosage<-function(singleGeno){
-      #test vector of all possible alleles to see which allele matches the genotype
-      #do this individually for each allele in the genotype
-      matches<-t(sapply(singleGeno,function(x) as.numeric(alleles==x)))
-      #sum vector of possible allele matches for each allele in genotype
-      #this gives count of each possible allele in the genotype being tested
-      matches<-apply(matches,2,function(x) sum(x))
-      return(matches)
-    }
-    
-    #count number of times each possible allele is present in each possible genotype
-    genoMatches<-t(apply(genoAlleles,1,genoDosage))
-    #divide count matrix by ploidy to get relative dosage of each allele
-    dosage<-genoMatches/ploidy
-    return(dosage)
+gt_loci <- function(locusTable) {
+  required <- c("Locus_ID", "ploidy", "alleles")
+  if (!is.data.frame(locusTable) || anyDuplicated(names(locusTable)) ||
+      !all(required %in% names(locusTable))) {
+    stop("locusTable requires unique Locus_ID, ploidy, and alleles columns", call. = FALSE)
   }
-  
-  relative_dosage<-generateDosage(numericGeno)
-  
-  #make matrix of read chances
-  read_chances<-matrix(NA,nrow=1,ncol=ploidy)
-  #read_chances<-(relative_dosage*(1-epsilon) + (1-relative_dosage)*epsilon)
-  #updated error model dividing epsilon by 3 (n alleles -1) where n alleles is the number of possible bases (4, ATCG)
-  read_chances<-(relative_dosage*(1-epsilon) + (1-relative_dosage)*epsilon/3)
-  
-  #make likelihood function
-  likelihoodFunc<-function(reads){
-    #convert reads to alleles
-    #parse allele counts
-    if(reads=="."){
-      reads<-paste(as.character(replicate(n_alleles, 0)),collapse=",")
-    }
-    alleleCounts<-as.numeric(unlist(strsplit(reads,",")))
-    initLikelihood<-log(1)
-    likelihoodMatrix<-matrix(0,nrow=dim(possibleGenotypes)[1],ncol=ploidy)
-    #likelihood calculation
-    likelihoodMatrix<-t(initLikelihood+log(t(read_chances))*(alleleCounts))
-    likelihood<-apply(likelihoodMatrix,1,sum)
-    #genotypes<-apply(possibleGenotypes,1,function(x) paste(x,collapse=""))
-    genotypes<-apply(possibleGenotypes,1,function(x) paste(x,collapse=",")) #this is original for reference
-    
-    #create likelihood results matrix
-    like_of_geno<-as.data.frame(matrix(NA,nrow=dim(possibleGenotypes)[1],ncol=2))
-    colnames(like_of_geno)<-c("genotype","likelihood")
-    like_of_geno$genotype<-genotypes
-    like_of_geno$likelihood<-likelihood
-    
-    #print(like_of_geno)
-    
-    #use a likelihood ratio test to determine the support for the 'best' genotype
-    #order likelihoods
-    geno_likes<-like_of_geno[order(-like_of_geno$likelihood),]
-    #rename rows so they can be extracted in correct order
-    rownames(geno_likes)<-1:nrow(geno_likes)
-    #compare likelihood ratio of two most likely models
-    LR<-2*(geno_likes[1,2]-geno_likes[2,2])
-    #get p-value of likelihood ratio
-    p<-1-pchisq(LR, 1)
-    #if(p<0.05){
-    if(p<p_thresh){
-      genoResult<-geno_likes[1,1]
-      genoResult<-genoConvert$realGeno[genoConvert$numericGeno==genoResult]
-    }else{
-      genoResult<-"0"
-    }
-    result<-as.character(genoResult)
-    return(result)
+  locusTable$Locus_ID <- as.character(locusTable$Locus_ID)
+  locusTable$alleles <- as.character(locusTable$alleles)
+  gt_check_ids(locusTable$Locus_ID, nrow(locusTable), "locusTable locus IDs")
+  locusTable$ploidy <- suppressWarnings(as.numeric(as.character(locusTable$ploidy)))
+  invalid <- !is.finite(locusTable$ploidy) | locusTable$ploidy < 1 |
+    locusTable$ploidy != floor(locusTable$ploidy)
+  if (any(invalid)) {
+    stop("Invalid ploidy at locus ", locusTable$Locus_ID[which(invalid)[1]], call. = FALSE)
   }
-  
-  likelihoods<-sapply(readList,likelihoodFunc)
-  return(likelihoods)
+  for (i in seq_len(nrow(locusTable))) {
+    entries <- locusTable$alleles[i]
+    if (is.na(entries) || !grepl("^[^,[:space:]]+(,[^,[:space:]]+)*$", entries) ||
+        anyDuplicated(strsplit(entries, ",", fixed = TRUE)[[1]])) {
+      stop("Expected distinct, comma-separated alleles at locus ", locusTable$Locus_ID[i], call. = FALSE)
+    }
+  }
+  locusTable
 }
 
+gt_grid <- function(x, label) {
+  if (!is.matrix(x) && !is.data.frame(x)) {
+    stop(label, " must be a locus-by-sample matrix or data frame", call. = FALSE)
+  }
+  if (nrow(x) > 0 && is.data.frame(x) && .row_names_info(x, 1L) < 0L) {
+    stop(label, " must have explicit locus IDs as row names", call. = FALSE)
+  }
+  gt_check_ids(rownames(x), nrow(x), paste(label, "locus IDs"))
+  gt_check_ids(colnames(x), ncol(x), paste(label, "sample IDs"))
+  as.matrix(x)
+}
+
+gt_match_ids <- function(keys, actual, label) {
+  missing <- setdiff(keys, actual)
+  unexpected <- setdiff(actual, keys)
+  if (length(missing) || length(unexpected)) {
+    describe <- function(ids) if (length(ids)) paste(ids, collapse = ", ") else "none"
+    stop(label, " do not match (missing: ", describe(missing),
+         "; unexpected: ", describe(unexpected), ")", call. = FALSE)
+  }
+  match(keys, actual)
+}
+
+gt_align_grid <- function(x, loci, label, samples = NULL) {
+  x <- gt_grid(x, label)
+  rows <- gt_match_ids(loci$Locus_ID, rownames(x), paste(label, "locus IDs"))
+  cols <- if (is.null(samples)) seq_len(ncol(x)) else {
+    gt_match_ids(samples, colnames(x), paste(label, "sample IDs"))
+  }
+  x[rows, cols, drop = FALSE]
+}
+
+gt_parse_counts <- function(values, locus, samples, n_alleles = NULL) {
+  values <- as.character(values)
+  missing <- is.na(values) | values == "."
+  width <- if (is.null(n_alleles)) 1L else n_alleles
+  values[missing] <- paste(rep.int("0", width), collapse = ",")
+  counts <- strsplit(values, ",", fixed = TRUE)
+  invalid <- !grepl("^[0-9]+(,[0-9]+)*$", values)
+  if (!is.null(n_alleles)) invalid <- invalid | lengths(counts) != n_alleles
+  counts <- suppressWarnings(lapply(counts, as.numeric))
+  invalid <- invalid | vapply(counts, function(x) any(!is.finite(x)), logical(1))
+  if (any(invalid)) {
+    i <- which(invalid)[1]
+    expected <- if (is.null(n_alleles)) "nonnegative integer counts" else {
+      paste(n_alleles, "nonnegative integer counts")
+    }
+    stop("Expected ", expected, " at locus ", locus, ", sample ", samples[i], call. = FALSE)
+  }
+  counts
+}
+
+gt_validate_probability <- function(value, label, allow_one = TRUE) {
+  if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
+      value < 0 || value > 1 || (!allow_one && value == 1)) {
+    interval <- if (allow_one) "[0, 1]" else "[0, 1)"
+    stop(label, " must be a number in ", interval, call. = FALSE)
+  }
+}
+
+gt_genotype_model <- function(n_alleles, ploidy, epsilon) {
+  # Increasing combinations become combinations with replacement after subtracting 0:(ploidy - 1).
+  genotypes <- combn(seq_len(n_alleles + ploidy - 1), ploidy) - seq_len(ploidy) + 1L
+  dosage <- vapply(seq_len(ncol(genotypes)), function(i) {
+    tabulate(genotypes[, i], nbins = n_alleles) / ploidy
+  }, numeric(n_alleles))
+  dim(dosage) <- c(n_alleles, ncol(genotypes))
+  probabilities <- dosage * (1 - epsilon) + (1 - dosage) * epsilon / 3
+  impossible <- probabilities == 0
+  probabilities[impossible] <- 1
+  list(genotypes = genotypes, log_probabilities = log(probabilities), impossible = impossible)
+}
+
+gt_call_locus <- function(counts, alleles, model, p_thresh) {
+  n_samples <- ncol(counts)
+  calls <- rep.int("0", n_samples)
+  if (!n_samples) return(calls)
+  has_reads <- colSums(counts) > 0
+  if (ncol(model$genotypes) == 1L) {
+    calls[has_reads] <- paste(alleles[model$genotypes[, 1]], collapse = ",")
+    return(calls)
+  }
+
+  # Limit the likelihood matrix for large panels while scoring samples in batches.
+  block_size <- max(1, floor(1e6 / ncol(model$genotypes)))
+  for (start in seq.int(1, n_samples, by = block_size)) {
+    columns <- seq.int(start, min(n_samples, start + block_size - 1))
+    reads <- counts[, columns, drop = FALSE]
+    scores <- crossprod(model$log_probabilities, reads)
+    if (any(model$impossible)) scores[crossprod(model$impossible * 1, reads) > 0] <- -Inf
+    best <- max.col(t(scores), ties.method = "first")
+    best_index <- cbind(best, seq_along(columns))
+    best_score <- scores[best_index]
+    scores[best_index] <- -Inf
+    runner_up <- apply(scores, 2, max)
+    eligible <- which(has_reads[columns] & is.finite(best_score))
+    lr <- 2 * (best_score[eligible] - runner_up[eligible])
+    passing <- eligible[pchisq(lr, 1, lower.tail = FALSE) < p_thresh]
+    calls[columns[passing]] <- vapply(best[passing], function(i) {
+      paste(alleles[model$genotypes[, i]], collapse = ",")
+    }, character(1))
+  }
+  calls
+}
+
+polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01) {
+  gt_validate_probability(p_thresh, "p_thresh")
+  gt_validate_probability(epsilon, "epsilon", allow_one = FALSE)
+  loci <- gt_loci(locusTable)
+  reads <- gt_align_grid(readCounts, loci, "readCounts")
+  result <- matrix("0", nrow(reads), ncol(reads), dimnames = dimnames(reads))
+  if (!length(reads)) return(result)
+
+  models <- new.env(parent = emptyenv())
+  for (i in seq_len(nrow(loci))) {
+    alleles <- strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    ploidy <- loci$ploidy[i]
+    counts <- gt_parse_counts(reads[i, ], loci$Locus_ID[i], colnames(reads), length(alleles))
+    counts <- matrix(unlist(counts, use.names = FALSE), nrow = length(alleles))
+    key <- paste(length(alleles), ploidy, sep = "/")
+    if (!exists(key, models, inherits = FALSE)) {
+      models[[key]] <- gt_genotype_model(length(alleles), ploidy, epsilon)
+    }
+    result[i, ] <- gt_call_locus(counts, alleles, models[[key]], p_thresh)
+  }
+  result
+}
+
+# Retain the single-row helper for scripts that pass a combined locus and read vector.
+genoSetup <- function(genoData, epsilon = 0.01, p_thresh = 0.05) {
+  locus <- data.frame(Locus_ID = genoData[[1]], ploidy = genoData[[2]], alleles = genoData[[3]])
+  entries <- genoData[-seq_len(3)]
+  samples <- if (is.null(names(entries))) as.character(seq_along(entries)) else names(entries)
+  reads <- matrix(unname(entries), nrow = 1, dimnames = list(locus$Locus_ID, samples))
+  result <- polyGen(locus, reads, p_thresh = p_thresh, epsilon = epsilon)[1, ]
+  if (is.null(names(entries))) unname(result) else result
+}
 
 ################################################################################################
 #
@@ -895,17 +937,16 @@ genotypeSex<-function(locusReads,sexLocus,controlLocus,p_thresh=0.05,epsilon=0.0
   sexLocus_genoID<-paste(sexLocus,controlLocus,sep="_")
   #make locus table
   sexLocusTable<-data.frame(Locus_ID=sexLocus_genoID,ploidy=2,alleles="X,Y")
-  #for each locus, combine reads per allele into total reads per locus
-  #format data
-  targetLocusReads<-locusReads[rownames(locusReads) %in% c(sexLocus,controlLocus),]
-  #get total reads for each locus
-  targetLocusReads_combined<-apply(targetLocusReads,1:2,function(x) sum(as.numeric(str_split_fixed(x,",",2))))
-  #combine reads for each locus into single locus
-  sexLocus_alleleReads<-paste(targetLocusReads_combined[1,],targetLocusReads_combined[2,],sep=",")
-  #save in alleleReads format
-  sexLocus_alleleReads<-t(data.frame(sexLocus_alleleReads,stringsAsFactors=FALSE))
-  colnames(sexLocus_alleleReads)<-colnames(locusReads)
-  rownames(sexLocus_alleleReads)<-sexLocus_genoID
+  reads <- gt_grid(locusReads, "locusReads")
+  gt_check_ids(c(sexLocus, controlLocus), 2L, "sex and control locus IDs")
+  targets <- c(sexLocus, controlLocus)
+  missing <- setdiff(targets, rownames(reads))
+  if (length(missing)) stop("Missing target locus: ", paste(missing, collapse = ", "), call. = FALSE)
+  depth <- lapply(targets, function(locus) {
+    vapply(gt_parse_counts(reads[locus, ], locus, colnames(reads)), sum, numeric(1))
+  })
+  sexLocus_alleleReads <- matrix(paste(depth[[1]], depth[[2]], sep = ","), nrow = 1,
+                                dimnames = list(sexLocus_genoID, colnames(reads)))
   #genotype with polygen
   sexLocus_genotypes<-polyGen(sexLocusTable,sexLocus_alleleReads,p_thresh,epsilon)
   
@@ -931,18 +972,34 @@ genotypeSex<-function(locusReads,sexLocus,controlLocus,p_thresh=0.05,epsilon=0.0
 
 
 #adjust read counts using correction factors
-correctReads<-function(locusTable,readCounts){
-  combinedData<-cbind(locusTable,readCounts)
-  #pbapply has integrated progress bar, use apply if pbapply cannot be installed
-  results<-pbapply(combinedData,1,readCorrection)
-  
-  results<-t(results)
-  #add sample names back
-  colnames(results)<-colnames(readCounts)
-  return(results)
+gt_apply_correction <- function(locusTable, readCounts, process) {
+  loci <- gt_loci(locusTable)
+  reads <- gt_align_grid(readCounts, loci, "readCounts")
+  if (!"correctionFactors" %in% names(loci)) {
+    stop("locusTable must include correctionFactors", call. = FALSE)
+  }
+  result <- matrix(character(), nrow(reads), ncol(reads), dimnames = dimnames(reads))
+  if (!length(reads)) return(result)
+
+  for (i in seq_len(nrow(loci))) {
+    factors <- strsplit(as.character(loci$correctionFactors[i]), ",", fixed = TRUE)[[1]]
+    if (length(factors) != 2L || any(!is.finite(suppressWarnings(as.numeric(factors))))) {
+      stop("Expected two numeric correction factors at locus ", loci$Locus_ID[i], call. = FALSE)
+    }
+    if (length(strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]) != 2L) {
+      stop("Read correction requires two alleles at locus ", loci$Locus_ID[i], call. = FALSE)
+    }
+    counts <- gt_parse_counts(reads[i, ], loci$Locus_ID[i], colnames(reads), 2L)
+    values <- vapply(counts, paste, character(1), collapse = ",")
+    result[i, ] <- process(c(loci$Locus_ID[i], loci$ploidy[i], loci$alleles[i],
+                            loci$correctionFactors[i], values))
+  }
+  result
 }
 
-
+correctReads <- function(locusTable, readCounts) {
+  gt_apply_correction(locusTable, readCounts, readCorrection)
+}
 
 readCorrection<-function(readData){
   #get alleles for locus
@@ -986,20 +1043,9 @@ readCorrection<-function(readData){
 }
 
 #genotype using same method as Campbell GTseq genotyper
-campbellStyle<-function(locusTable,readCounts){
-  
-  combinedData<-cbind(locusTable,readCounts)
-  #pbapply has integrated progress bar, use apply if pbapply cannot be installed
-  results<-pbapply(combinedData,1,campbellType)
-  
-  results<-t(results)
-  #add sample names back
-  colnames(results)<-colnames(readCounts)
-  return(results)
-  
+campbellStyle <- function(locusTable, readCounts) {
+  gt_apply_correction(locusTable, readCounts, campbellType)
 }
-
-
 
 campbellType<-function(readData){
   #get alleles for locus

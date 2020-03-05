@@ -1,229 +1,103 @@
-#-------------
-# Begin script
-#-------------
-
-#!/usr/bin/perl -w
+#!/usr/bin/env perl
 use strict;
-use Getopt::Long;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Basename qw(basename);
+use Getopt::Long qw(GetOptions);
+use GTscore::IO qw(read_fastq open_input read_line validate_id stage_directory
+                   publish_outputs output_handle close_output);
 
-#--------------------------------------------------------------------------------
-#Demultiplex.pl
-#
-#Input:
-#	Input consists of two files. The first file contains barcodes and sample IDs, 
-#	the second file contains the raw sequence data.
-#
-#Usage:
-#	perl Demultiplex.pl -b barcodeFile.txt -s sequencefile.fastq
-#
-#Input File Formats:	
-#	Barcode file should include each dual index barcode and sample ID in a separate line
-#	The sample name is in the first column, the i7 barcode in the second column, and the i5 barcode in the third column
-#	samples can be named whatever you like as long as there are no spaces in the sample name
-#
-#		ex. sample1	ATCACGAT	AAACGGTC
-#			sample2	ATCACGAT	ACTCTTTC
-#			sample3	ATCACGAT	ATTCCGTC
-#
-#	Sequence file should be a standard fastq format which consist of lines in 
-#	repeating blocks of four.  
-#		The first line includes ID information
-#		The second line includes sequence information
-#			(this is where barcodes are matched)
-#		The third line contains more ID information?
-#		The fourth line contains the quality score
-#
-#Output file Format:
-#	A file containing demultiplexed sequences in fastq format is automatically
-#	output for each sample using the sample names specified in the barcode file
-#
-#Garrett McKinney
-#University of Washington
-#gjmckinn@uw.edu
-#	5/23/2018
-#--------------------------------------------------------------------------------
+my ($barcode_file, $sequence_file, $output_dir, $format, $help) = ('', '', '.', 'auto', 0);
+my $usage = "Usage: perl DemultiplexGTseq.pl -b barcodes.tsv -s reads.fastq [--outDir DIR] [--i fq|fastqgz|auto]\n";
+GetOptions('b=s' => \$barcode_file, 's=s' => \$sequence_file, 'outDir=s' => \$output_dir,
+           'i=s' => \$format, 'help' => \$help) && !@ARGV or die $usage;
+if ($help) { print $usage; exit 0; }
+die $usage unless length($barcode_file) && length($sequence_file);
 
-my$barcodeFile='';
-my$sequenceFile='';
-GetOptions('b=s' => \$barcodeFile, 's=s' => \$sequenceFile);
-
-
-#create empty file for discarded reads
-my($seqFileName,$ext)=split '\.', $sequenceFile, 2;
-my$discardFile=$seqFileName."_discarded.fastq";
-open(DISCARDED, ">$discardFile")||die "cannot open $discardFile:$!";
-
-#open barcode file and store information in hash
-open(BARCODES,"<$barcodeFile")||die "cannot open $barcodeFile:$!";
-my%barcodes;
-my$barcodeLength;
-#strip header from file
-my$barcodeHeader=<BARCODES>;
-while(my$line=<BARCODES>){
-	chomp $line;
-	#my($BC_i7,$BC_i5,$ID)=split "\t", $line, 3;
-	my($ID,$BC_i7,$BC_i5)=split "\t", $line, 3;
-	my$barcode=$BC_i7."+".$BC_i5;
-	$barcodes{$barcode}=$ID;
-	$barcodeLength=length($barcode);
+my $barcodes = open_input($barcode_file);
+my $header = read_line($barcodes);
+die "Expected a header and three columns (sample, i7, i5) in $barcode_file\n"
+    unless defined($header) && scalar(split /\t/, $header, -1) == 3;
+my %sample_for;
+while (defined(my $line = read_line($barcodes))) {
+    next unless length $line;
+    my @fields = split /\t/, $line, -1;
+    die "Expected sample, i7 and i5 in $barcode_file line $.\n"
+        unless @fields == 3 && $fields[1] =~ /^[ACGTN]+$/i && $fields[2] =~ /^[ACGTN]+$/i;
+    my ($sample, $i7, $i5) = @fields;
+    validate_id($sample, "$barcode_file line $.");
+    my $barcode = uc("$i7+$i5");
+    die "Duplicate barcode '$barcode' in $barcode_file\n" if exists $sample_for{$barcode};
+    $sample_for{$barcode} = $sample;
 }
-close BARCODES;
+close $barcodes or die "Cannot close $barcode_file: $!\n";
+die "No barcodes in $barcode_file\n" unless keys %sample_for;
 
-#create sequence file for demultiplexing
-#these will be written to when parsing the sequence data
-foreach my$barcode (sort keys %barcodes){
-	my$outFile=$barcodes{$barcode}.".fastq";
-	open(OUTFILE,">$outFile")||die "cannot open $outFile:$!";
-	close OUTFILE;
+my $base = basename($sequence_file);
+$base =~ s/\.f(?:ast)?q(?:\.gz)?\z//i;
+my $discard_name = "${base}_discarded.fastq";
+my $log_name = "${base}_DemultiplexGTseq_log.txt";
+my $discard_summary = "${base}_discardedSummary.txt";
+my %output_names = map { ("$_.fastq", 1) } values %sample_for;
+die "Sample output collides with discarded output '$discard_name'\n" if $output_names{$discard_name};
+$output_names{$discard_name} = 1;
+my $stage = stage_directory($output_dir);
+for my $name (keys %output_names) {
+    close_output(output_handle($stage, $name), $name);
 }
 
-open(SEQUENCE,"<$sequenceFile")||die "cannot open $sequenceFile:$!";
-my%barcode_seqs;
-my$interval=0;
-my$seqCount=0;
-my$retainedReads=0;
-my$discardedReads=0;
-my%retainedBarcodeHash;
-my%discardedBarcodeHash;
-my$startTime=time;
-my$lastTime=time;
-while(my$seqID=<SEQUENCE>){
-	my$sequence=<SEQUENCE>;
-	my$plus=<SEQUENCE>;
-	my$qual=<SEQUENCE>;
-	chomp $seqID;
-	chomp $sequence;
-	chomp $plus;
-	chomp $qual;
-	
-	#combinatorial barcode should be stored as last element of ID line, separated by colons 
-	my@IDinfo=split ":", $seqID;
-	my$seqBC=$IDinfo[9];
-	
-	#store sequence in barcode_seqs hash
-	$barcode_seqs{$seqBC}.=$seqID."\n".$sequence."\n".$plus."\n".$qual."\n";
-	
-	#store 1,000,000 sequences, then print results and clear hash
-	#last set of sequences won't print here, print after loop
-	$seqCount++;
-	$interval++;
-	if($interval==1000000){
-		#print sequences that matched sample barcode
-		foreach my$barcode (sort keys %barcodes){
-			my$outFile=$barcodes{$barcode}.".fastq";
-			open(OUTFILE,">>$outFile")||die "cannot open $outFile:$!";
-			print OUTFILE $barcode_seqs{$barcode};
-			close OUTFILE;
-			#count reads for retained sequences
-			#reads have been concatenated so can't be counted directly
-			#need to count number of newlines and divide by four
-			my$counts=$barcode_seqs{$barcode}=~tr/\n//;
-			$retainedReads+=$counts/4;
-			#add counts of retained barcode to hash
-			$retainedBarcodeHash{$barcode}+=$counts/4;
-			#delete sequence from hash
-			delete $barcode_seqs{$barcode};
-		}
-		#print sequences that did not match sample barcode
-		foreach my$unmatched (sort keys %barcode_seqs){
-			print DISCARDED $barcode_seqs{$unmatched};
-			#count reads for retained sequences
-			#reads have been concatenated so can't be counted directly
-			#need to count number of newlines and divide by four
-			my$counts=$barcode_seqs{$unmatched}=~tr/\n//;
-			$discardedReads+=$counts/4;
-			#add counts of discarded barcode to hash
-			$discardedBarcodeHash{$unmatched}+=$counts/4;
-		}
-		
-		#reset sequence counter and storage hash
-		$interval=0;
-		%barcode_seqs=();
-		my$duration=time-$lastTime;
-		$lastTime=time;
-		print "Total Reads Processed: $seqCount\nInterval Time: $duration\n";
-	}
-	##printing progress for each read doubles run time
-	#print "Reads Processed: $seqCount\r";
-}
-close SEQUENCE;
-
-
-#print last sequences that matched sample barcode
-foreach my$barcode (sort keys %barcodes){
-	my$outFile=$barcodes{$barcode}.".fastq";
-	open(OUTFILE,">>$outFile")||die "cannot open $outFile:$!";
-	print OUTFILE $barcode_seqs{$barcode};
-	close OUTFILE;
-	#count retained reads
-	my$counts=$barcode_seqs{$barcode}=~tr/\n//;
-	$retainedReads+=$counts/4;
-	#add counts of retained barcode to hash
-	$retainedBarcodeHash{$barcode}+=$counts;
-	#delete sequence from hash
-	delete $barcode_seqs{$barcode};
+my (%buffers, %retained, %discarded);
+my ($pending_bytes, $retained_reads, $discarded_reads) = (0, 0, 0);
+# The byte limit keeps buffering bounded across any number of barcodes.
+my $buffer_limit = 8 * 1024 * 1024;
+sub flush_reads {
+    for my $name (sort keys %buffers) {
+        my $fh = output_handle($stage, $name, 1);
+        print {$fh} $buffers{$name} or die "Cannot append to $name: $!\n";
+        close_output($fh, $name);
+    }
+    %buffers = ();
+    $pending_bytes = 0;
 }
 
-#print last sequences that did not match sample barcode
-foreach my$unmatched (sort keys %barcode_seqs){
-	print DISCARDED $barcode_seqs{$unmatched};
-	#count discarded reads
-	my$counts=$barcode_seqs{$unmatched}=~tr/\n//;
-	$discardedReads+=$counts/4;
-	#add counts of discarded barcode to hash
-	$discardedBarcodeHash{$unmatched}+=$counts;
+my $total = read_fastq($sequence_file, $format, sub {
+    my ($id, @record) = @_;
+    my ($index) = $id =~ /:([^:\s]+)\z/;
+    my $barcode = defined($index) ? uc($index) : '(missing)';
+    my $name = $discard_name;
+    if (exists $sample_for{$barcode}) {
+        $name = "$sample_for{$barcode}.fastq";
+        ++$retained{$barcode};
+        ++$retained_reads;
+    } else {
+        ++$discarded{$barcode};
+        ++$discarded_reads;
+    }
+    my $record = join("\n", $id, @record) . "\n";
+    $buffers{$name} .= $record;
+    $pending_bytes += length($record);
+    flush_reads() if $pending_bytes >= $buffer_limit;
+});
+flush_reads();
+
+my $log = output_handle($stage, $log_name);
+print {$log} "Barcode File: $barcode_file\nSequence File: $sequence_file\n\n";
+print {$log} "Total Reads: $total\nRetained Reads: $retained_reads\nDiscarded Reads: $discarded_reads\n\n";
+print {$log} "Sample\tBarcode\tReads\n";
+for my $barcode (sort { ($retained{$b} // 0) <=> ($retained{$a} // 0) || $a cmp $b } keys %sample_for) {
+    print {$log} join("\t", $sample_for{$barcode}, $barcode, $retained{$barcode} // 0), "\n";
 }
-close DISCARDED;
-
-#print summary info
-print "\n";
-print "Total Reads: $seqCount\n";
-
-#print number of reads retained and number discarded
-print "Retained Reads: $retainedReads\n";
-print "Discarded Reads: $discardedReads\n";
-
-#print files with summary data for discarded reads
-#include hash of barcodes?  Useful for identifying if samples were switched...
-#include hash of sequences?  May be memory intensive, can always do later on discarded read file
-
-#create file for retained reads
-my$retainedSummaryFile=$seqFileName."_DemultiplexGTseq_log.txt";
-open(RETAINEDSUMMARY,">$retainedSummaryFile")||die "cannot open $retainedSummaryFile:$!";
-print RETAINEDSUMMARY "Barcode File: $barcodeFile\n";
-print RETAINEDSUMMARY "Sequence File: $sequenceFile\n";
-print RETAINEDSUMMARY "\n";
-print RETAINEDSUMMARY "Total Reads: $seqCount\n";
-print RETAINEDSUMMARY "Retained Reads: $retainedReads\n";
-print RETAINEDSUMMARY "Discarded Reads: $discardedReads\n";
-print RETAINEDSUMMARY "\n";
-#print RETAINEDSUMMARY "Target Barcodes:\n";
-
-print RETAINEDSUMMARY "Sample\tBarcode\tReads\n";
-foreach my$key (sort {$retainedBarcodeHash{$b} <=> $retainedBarcodeHash{$a}} keys %retainedBarcodeHash){
-	print RETAINEDSUMMARY "$barcodes{$key}\t$key\t$retainedBarcodeHash{$key}\n";
+print {$log} "\nTop 100 Discarded Barcodes:\nBarcode\tSequenceCount\n";
+my $discard_log = output_handle($stage, $discard_summary);
+print {$discard_log} "Barcode\tSequenceCount\n";
+my $rank = 0;
+for my $barcode (sort { $discarded{$b} <=> $discarded{$a} || $a cmp $b } keys %discarded) {
+    my $row = "$barcode\t$discarded{$barcode}\n";
+    print {$log} $row if ++$rank <= 100;
+    print {$discard_log} $row;
 }
-
-print RETAINEDSUMMARY "\n";
-print RETAINEDSUMMARY "Top 100 Discarded Barcodes:\n";
-print RETAINEDSUMMARY "Barcode\tSequenceCount\n";
-
-#create file for discarded reads
-my$discardedSummaryFile=$seqFileName."_discardedSummary.txt";
-open(DISCARDEDSUMMARY,">$discardedSummaryFile")||die "cannot open $discardedSummaryFile:$!";
-print "Barcode\tSequenceCount\n";
-my$barcodeCount=0;
-foreach my$key (sort {$discardedBarcodeHash{$b} <=> $discardedBarcodeHash{$a}} keys %discardedBarcodeHash){
-	$barcodeCount+=1;
-	if($barcodeCount<=100){
-		print RETAINEDSUMMARY "$key\t$discardedBarcodeHash{$key}\n";
-	}
-	print DISCARDEDSUMMARY "$key\t$discardedBarcodeHash{$key}\n";
-}
-close RETAINEDSUMMARY;
-close DISCARDEDSUMMARY;
-
-#print run time
-my$endTime=time;
-my$totalTime=$endTime-$startTime;
-print "Total Time: $totalTime\n";
+close_output($log, $log_name);
+close_output($discard_log, $discard_summary);
+publish_outputs($stage, $output_dir);
+print "Total Reads: $total\nRetained Reads: $retained_reads\nDiscarded Reads: $discarded_reads\n";

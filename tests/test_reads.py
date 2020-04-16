@@ -1,4 +1,5 @@
 import gzip
+import os
 import subprocess
 import tempfile
 import unittest
@@ -78,6 +79,92 @@ class ReadTests(unittest.TestCase):
         second = self.demultiplex("second.fq")
         self.assertNotEqual(second.returncode, 0)
         self.assertEqual(files, {p.name: p.read_bytes() for p in self.output.iterdir()})
+
+
+    def count(self, panel, samples, *args, env=None):
+        self.write(
+            "panel.tsv",
+            "Locus\tPloidy\tSNPpos\tAllele1\tAllele2\tProbe1\tProbe2\tPrimer\n" + panel,
+        )
+        self.write("samples.tsv", samples)
+        return self.run_perl("AmpliconReadCounter.pl", "-p", "panel.tsv", "--files", "samples.tsv", *args, env=env)
+
+    def table(self, name):
+        return [line.split("\t") for line in (self.output / name).read_text().splitlines()]
+
+    def test_counter_keeps_dotted_sample_ids_and_counts_gzip_members(self):
+        a = fastq("AAAACCCCCC")
+        c = fastq("AAAACCCCCG")
+        (self.directory / "s.a.fastq.gz").write_bytes(gzip.compress(a.encode()) + gzip.compress(c.encode()))
+        (self.directory / "s.b.fastq.gz").write_bytes(gzip.compress(c.encode()))
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        result = self.count(panel, "s.a.fastq.gz\ns.b.fastq.gz\n", "--i", "fastqgz")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt"), [["", "s.a", "s.b"], ["L1_1", "1,1", "0,1"]])
+
+    def test_counter_rejects_duplicate_and_truncated_inputs(self):
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        self.write("s.fq", "@bad\nAAAA\n")
+        result = self.count(panel, "Sample\tPath\nsample\ts.fq\nsample\ts.fq\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Duplicate sample ID", result.stderr)
+        result = self.count(panel, "Sample\tPath\nsample\ts.fq\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Truncated", result.stderr)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_ambiguity_and_partial_haplotypes(self):
+        panel = (
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+            "L1\t2\t2\tG\tT\tTCTCTC\tTCTCTG\tAAAA\n"
+        )
+        good, partial, ambiguous = ("AAAACCCCCCTCTCTC", "AAAACCCCCC", "AAAACCCCCCTCCCCCG")
+        self.write("s.fq", "".join(fastq(seq) for seq in (good, partial, ambiguous)))
+        result = self.count(panel, "s.fq\n", "--printDiscarded", "--printMatched")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1:], [["L1_1", "2,0"], ["L1_2", "1,0"]])
+        self.assertEqual(self.table("AlleleReads_haplotypes.txt")[1], ["L1", "1,0,0,0"])
+        self.assertEqual(self.table("GTscore_individualSummary.txt")[1], ["s", "3", "0", "0", "2", "0.00", "0.00", "0.67", "1", "0.33"])
+        self.assertEqual(self.table("s_ambiguousReads.txt"), [["Sequence", "Count"], [ambiguous, "1"]])
+        diagnostic = self.run_perl("matchReads.pl", "-p", "panel.tsv", "--files", "samples.tsv")
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+        self.assertEqual(self.table("matchedReads_primerProbeAligned.txt")[1:], [
+            ["s", "L1_1", partial, "1"], ["s", "L1_1", good, "1"], ["s", "L1_2", good, "1"],
+        ])
+
+    def test_shared_primer_reports_matching_locus_deterministically(self):
+        panel = (
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+            "L2\t2\t1\tT\tG\tTCTCTC\tTCTCTG\tAAAAT\n"
+        )
+        self.write("s.fq", fastq("AAAACTCTCTC"))
+        for seed in ("1", "3"):
+            result = self.count(panel, "s.fq\n", "--prefix", seed, env={
+                **os.environ, "PERL_HASH_SEED": seed, "PERL_PERTURB_KEYS": "2",
+            })
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.table(seed + "GTscore_locusSummary.txt")[1:], [
+                ["L1", "0", "0", "NA", "0"], ["L2", "1", "1", "1.00", "0"],
+            ])
+
+    def test_alternate_probe_rows_count_an_allele_once(self):
+        panel = (
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+            "L1\t2\t1\tA\tC\tCCCCCCTT\tCCCCCGTT\tAAAA\n"
+        )
+        self.write("s.fq", fastq("AAAACCCCCCTT"))
+        result = self.count(panel, "s.fq\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1:], [["L1_1", "1,0"]])
+
+    def test_number_of_reads_is_conserved_when_probe_matches_cross_locus(self):
+        locus1 = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        locus2 = "L2\t2\t1\tG\tT\tCCCCCC\tCCCCCT\tAAAA\n"
+        self.write("s.fq", fastq("AAAACCCCCC"))
+        result = self.count(locus1 + locus2, "s.fq\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1:], [["L1_1", "0,0"], ["L2_1", "0,0"]])
+        self.assertEqual(self.table("GTscore_individualSummary.txt")[1][8], "1")
 
 
 if __name__ == "__main__":

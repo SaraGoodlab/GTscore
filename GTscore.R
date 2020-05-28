@@ -185,138 +185,114 @@ genoSetup <- function(genoData, epsilon = 0.01, p_thresh = 0.05) {
 #                                         FILE CONVERSION
 #
 ################################################################################################
-exportGenepop<-function(polygenResults,locusTable,exportParalogs=FALSE,sampleWhitelist=NULL,locusWhitelist=NULL,sampleBlacklist=NULL,locusBlacklist=NULL,filename="polygenResults.genepop"){
-  #use ploidy and allele information from locusTable for genotype conversion and paralog filtering
-  #remove correction factor column from locusTable (if present)
-  if("correctionFactors" %in% colnames(locusTable)){
-    locusTable<-locusTable %>% select(-correctionFactors)
+gt_export_selection <- function(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
+                                sampleBlacklist, locusBlacklist, ploidies) {
+  loci <- gt_loci(locusTable)
+  calls <- gt_align_grid(polygenResults, loci, "polygenResults")
+  include <- function(ids, white, black) {
+    (is.null(white) | ids %in% white) & !ids %in% black
   }
-  
-  #filter locusTable and polyGenResults based on locus and sample whitelists and blacklists
-  if(!is.null(locusWhitelist)){
-    locusTable<-locusTable %>% filter(Locus_ID %in% locusWhitelist)
-    polygenResults<-polygenResults[rownames(polygenResults) %in% locusWhitelist,]
+  keep_locus <- include(loci$Locus_ID, locusWhitelist, locusBlacklist)
+  if (!is.null(ploidies)) keep_locus <- keep_locus & loci$ploidy %in% ploidies
+  keep_sample <- include(colnames(calls), sampleWhitelist, sampleBlacklist)
+  if (!any(keep_locus) || !any(keep_sample)) {
+    stop("Export requires at least one selected locus and sample", call. = FALSE)
   }
-  if(!is.null(locusBlacklist)){
-    locusTable<-locusTable %>% filter(!Locus_ID %in% locusBlacklist)
-    polygenResults<-polygenResults[!rownames(polygenResults) %in% locusBlacklist,]
-  }
-  if(!is.null(sampleWhitelist)){
-    polygenResults<-polygenResults[,colnames(polygenResults) %in% sampleWhitelist]
-  }
-  if(!is.null(sampleBlacklist)){
-    polygenResults<-polygenResults[,!colnames(polygenResults) %in% sampleBlacklist]
-  }
-  
-  #combine locusTable and polyGenResults
-  combinedData<-cbind(locusTable,polygenResults)
-  #print(combinedData[1:5,1:5])
-  #function to convert alleles to numeric code
-  alleleConvert<-function(combinedData){
-    alleles<-unlist(strsplit(as.character(combinedData[3]),","))
-    genotypes<-combinedData[4:length(combinedData)]
-    if(nchar(alleles[1])==1){
-      numericAlleles<-str_replace_all(genotypes,"0",paste(rep("0",as.numeric(combinedData[2])*2),collapse=""))
-      numericAlleles<-str_replace_all(numericAlleles,c("A"="01","C"="02","G"="03","T"="04","-"="05"))
-      numericAlleles<-str_replace_all(numericAlleles,",","")
-    }else{
-      hapAlleles<-unlist(strsplit(as.character(combinedData[3]),","))
-      hapAlleleNumbers<-seq(1,length(hapAlleles),by=1)
-      #check if number allele for haplotype is already same length as ploidy, if not pad with a 0
-      hapAlleleNumbers<-ifelse(hapAlleleNumbers<10,paste("0",hapAlleleNumbers,sep=""),hapAlleleNumbers)
-      hapAlleleCode<-hapAlleleNumbers
-      names(hapAlleleCode)<-hapAlleles
-      numericAlleles<-str_replace_all(genotypes,"0",paste(rep("0",as.numeric(combinedData[2])*2),collapse=""))
-      numericAlleles<-str_replace_all(numericAlleles,hapAlleleCode)
-      numericAlleles<-str_replace_all(numericAlleles,",","")
-    }
-    return(numericAlleles)
-  }
-  #convert bases to genepop code
-  genepopBases<-apply(combinedData,1,alleleConvert)
-  rownames(genepopBases)<-colnames(polygenResults)
-  rownames(genepopBases)<-paste(rownames(genepopBases),",",sep="")
-  colnames(genepopBases)<-combinedData$Locus_ID
-  #print (genepopBases[1:5,1:5])
-  #exclude paralogs if exportParalogs flag is FALSE
-  if(exportParalogs==FALSE){
-    genepopBases<-genepopBases[,colnames(genepopBases) %in% locusTable$Locus_ID[locusTable$ploidy==2]]
-  }
-  #write output file
-  write("Title Line:",filename)
-  write(colnames(genepopBases),filename,ncolumns=1,append=TRUE)
-  write("Pop",filename,append=TRUE)
-  write.table(genepopBases,filename,quote=FALSE,sep="\t",col.names=FALSE,append=TRUE)
+  list(loci = loci[keep_locus, , drop = FALSE], calls = calls[keep_locus, keep_sample, drop = FALSE])
 }
 
-exportRubias<-function(polygenResults,locusTable,sampleMetaData=NULL,sampleWhitelist=NULL,locusWhitelist=NULL,sampleBlacklist=NULL,locusBlacklist=NULL,filename="polygenResults_rubias.txt"){
-  #use ploidy and allele information from locusTable for genotype conversion and paralog filtering
-  #remove correction factor column from locusTable (if present)
-  if("correctionFactors" %in% colnames(locusTable)){
-    locusTable<-locusTable %>% select(-correctionFactors)
-  }
-  
-  #filter locusTable and polyGenResults based on locus and sample whitelists and blacklists
-  if(!is.null(locusWhitelist)){
-    locusTable<-locusTable %>% filter(Locus_ID %in% locusWhitelist)
-    polygenResults<-polygenResults[rownames(polygenResults) %in% locusWhitelist,]
-  }
-  if(!is.null(locusBlacklist)){
-    locusTable<-locusTable %>% filter(!Locus_ID %in% locusBlacklist)
-    polygenResults<-polygenResults[!rownames(polygenResults) %in% locusBlacklist,]
-  }
-  if(!is.null(sampleWhitelist)){
-    polygenResults<-polygenResults[,colnames(polygenResults) %in% sampleWhitelist]
-    if(!is.null(sampleMetaData)){
-      sampleMetaData<-sampleMetaData %>% filter(indiv %in% sampleWhitelist)
-    }
-  }
-  if(!is.null(sampleBlacklist)){
-    polygenResults<-polygenResults[,!colnames(polygenResults) %in% sampleBlacklist]
-    if(!is.null(sampleMetaData)){
-      sampleMetaData<-sampleMetaData %>% filter(!indiv %in% sampleBlacklist)
-    }
-  }
-  
-  
-  #combine locusTable and polyGenResults
-  combinedData<-cbind(locusTable,polygenResults)
-  rownames(combinedData)<-rownames(polygenResults)
-  #replace missing genotypes with NA
-  combinedData[combinedData==0]<-NA
-  #exclude loci that are paralogs, these are not currently accepted by rubias
-  combinedData<-combinedData[combinedData$ploidy==2,]
-  #remove Locus_ID, ploidy, and alleles columns and transpose
-  genotypes<-t(combinedData[,4:dim(combinedData)[2]])
-  #split genotypes into alleles
-  splitGenotypes<-as.data.frame(apply(genotypes,2,function(x) data.frame(str_split_fixed(x,",",2))),check.names=FALSE)
-  #format column names
-  #colnames(splitGenotypes)<-str_replace_all(colnames(splitGenotypes),c(".X1",".X2"),c("",".1")) #this code used to work but doesn't with new versions of stringr, use code below to make named vector for replacement
-  orgVals=c(".X1",".X2")
-  newVals=c("",".1")
-  names(newVals)<-orgVals
-  colnames(splitGenotypes)<-str_replace_all(colnames(splitGenotypes),newVals)
-  #str_replace_all replaces NA with "", fill in missing NAs
-  splitGenotypes[splitGenotypes==""]<-NA
-  rownames(splitGenotypes)<-rownames(genotypes)
-  
-  #make new columns for sample type, reporting group, collection, and indivdual
-  if(is.null(sampleMetaData)){
-    rubiasFile<-data.frame(matrix(NA, nrow=dim(splitGenotypes)[1],ncol=4))
-    colnames(rubiasFile)<-c("sample_type","repunit","collection","indiv")
-    rubiasFile$indiv<-rownames(genotypes)
-    rubiasFile<-cbind(rubiasFile,splitGenotypes)
-  }else{
-    splitGenotypes$indiv<-rownames(genotypes)
-    #combine sample data with genotypes, retain all genotyped samples but include sample data only from genotyped samples
-	rubiasFile<-merge(sampleMetaData,splitGenotypes,all.x=FALSE,all.y=TRUE)
-    #reorder columns to fit rubias format
-    rubiasFile<-rubiasFile[c(2:4,1,5:dim(rubiasFile)[2])]
-  }
-  write.table(rubiasFile,filename,quote=FALSE,sep="\t",row.names=FALSE,col.names=TRUE)
+gt_export_tokens <- function(selection, i) {
+  locus <- selection$loci[i, ]
+  alleles <- strsplit(locus$alleles, ",", fixed = TRUE)[[1]]
+  list(alleles = alleles,
+       tokens = gt_call_tokens(selection$calls[i, ], locus$Locus_ID, colnames(selection$calls),
+                               alleles, locus$ploidy))
 }
 
+gt_write_output <- function(filename, writer) {
+  temporary <- tempfile(pattern = ".gtscore-", tmpdir = dirname(filename))
+  on.exit(unlink(temporary))
+  writer(temporary)
+  if (!file.rename(temporary, filename)) stop("Cannot publish ", filename, call. = FALSE)
+  invisible(filename)
+}
 
+exportGenepop <- function(polygenResults, locusTable, exportParalogs = FALSE,
+                          sampleWhitelist = NULL, locusWhitelist = NULL,
+                          sampleBlacklist = NULL, locusBlacklist = NULL,
+                          filename = "polygenResults.genepop") {
+  ploidies <- if (!exportParalogs) 2
+  selection <- gt_export_selection(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
+                                   sampleBlacklist, locusBlacklist, ploidies)
+  if (any(selection$loci$ploidy > 2)) {
+    stop("Genepop supports haploid and diploid loci only", call. = FALSE)
+  }
+  samples <- colnames(selection$calls)
+  if (any(grepl("[,\r\n]", c(samples, selection$loci$Locus_ID)))) {
+    stop("Genepop sample and locus IDs cannot contain commas or line breaks", call. = FALSE)
+  }
+
+  legacy <- c(A = 1L, C = 2L, G = 3L, T = 4L, "-" = 5L)
+  codes <- matrix("", nrow = length(samples), ncol = nrow(selection$loci))
+  for (i in seq_len(ncol(codes))) {
+    data <- gt_export_tokens(selection, i)
+    if (length(data$alleles) > 999L) {
+      stop("Genepop allows at most 999 alleles at locus ", selection$loci$Locus_ID[i], call. = FALSE)
+    }
+    numbers <- if (all(data$alleles %in% names(legacy))) legacy[data$alleles] else seq_along(data$alleles)
+    width <- if (length(numbers) <= 99) 2L else 3L
+    format <- paste0("%0", width, "d")
+    missing <- strrep("0", width * selection$loci$ploidy[i])
+    codes[, i] <- vapply(data$tokens, function(tokens) {
+      if (length(tokens)) paste(sprintf(format, numbers[match(tokens, data$alleles)]), collapse = "")
+      else missing
+    }, character(1))
+  }
+  rows <- paste0(samples, ",\t", apply(codes, 1L, paste, collapse = "\t"))
+  gt_write_output(filename, function(path) writeLines(c("Title Line:", selection$loci$Locus_ID, "Pop", rows), path))
+}
+
+exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
+                         sampleWhitelist = NULL, locusWhitelist = NULL,
+                         sampleBlacklist = NULL, locusBlacklist = NULL,
+                         filename = "polygenResults_rubias.txt") {
+  selection <- gt_export_selection(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
+                                   sampleBlacklist, locusBlacklist, 2)
+  samples <- colnames(selection$calls)
+  meta_cols <- c("sample_type", "repunit", "collection", "indiv")
+  if (is.null(sampleMetaData)) {
+    meta <- data.frame(sample_type = NA_character_, repunit = NA_character_,
+                       collection = NA_character_, indiv = samples, stringsAsFactors = FALSE)
+  } else {
+    if (!is.data.frame(sampleMetaData) || anyDuplicated(names(sampleMetaData)) ||
+        !all(meta_cols %in% names(sampleMetaData))) {
+      stop("Sample metadata requires sample_type, repunit, collection and indiv columns", call. = FALSE)
+    }
+    gt_check_ids(sampleMetaData$indiv, nrow(sampleMetaData), "metadata sample IDs")
+    meta <- sampleMetaData[match(samples, sampleMetaData$indiv), meta_cols, drop = FALSE]
+    meta$indiv <- samples
+  }
+
+  loci <- selection$loci$Locus_ID
+  names <- as.vector(rbind(loci, paste0(loci, ".1")))
+  gt_check_ids(c(meta_cols, names), length(meta_cols) + length(names), "Rubias column names")
+  alleles <- matrix(NA_character_, nrow = length(samples), ncol = length(names),
+                    dimnames = list(NULL, names))
+  for (i in seq_along(loci)) {
+    data <- gt_export_tokens(selection, i)
+    alleles[, c(2*i - 1L, 2*i)] <- t(vapply(data$tokens, function(tokens) {
+      if (length(tokens)) tokens else rep(NA_character_, 2L)
+    }, character(2)))
+  }
+  export <- cbind(meta, as.data.frame(alleles, check.names = FALSE))
+  if (any(grepl("[\t\r\n]", unlist(export, use.names = FALSE))) ||
+      any(grepl("[\t\r\n]", names))) {
+    stop("Rubias TSV cells and headers cannot contain tabs or line breaks", call. = FALSE)
+  }
+  gt_write_output(filename, function(path) {
+    write.table(export, path, quote = FALSE, sep = "\t", row.names = FALSE)
+  })
+}
 
 ################################################################################################
 #
@@ -324,159 +300,103 @@ exportRubias<-function(polygenResults,locusTable,sampleMetaData=NULL,sampleWhite
 #
 ################################################################################################
 
-#CALCULATE AVERAGE READ DEPTH, GENOTYPE RATE, MINOR ALLELE FREQUENCY, AND MAJOR ALLELE FREQUENCY
-summarizeGTscore<-function(alleleReads, locusTable, genotypes){
-	#remove correction factor column from locusTable (if present)
-	if("correctionFactors" %in% colnames(locusTable)){
-		locusTable<-locusTable %>% select(-correctionFactors)
-	}
-	#calculate average read depth
-	reads<-apply(alleleReads, 1:2, function(x) sum(as.numeric(unlist(str_split(x,",")))))
-	totalReads<-apply(reads, 1, sum)
-	#Average read depth is calculated by dividing my number of samples with non-zero reads
-	#Is this appropriate?
-	nonZeroSamples<-apply(reads, 1, function(x) {length(x)-sum(x=="0")})
-	avgReads<-totalReads/nonZeroSamples
-	calcReadDepth_results<-data.frame(keyName=names(avgReads), value=avgReads, row.names=NULL)
-	colnames(calcReadDepth_results)<-c("Locus_ID","AvgReadDepth")
-	
-	#calculate genotype rate
-	genotypeRate_results<-apply(genotypes,1,function(x){(length(x)-sum(x=="0"))/length(x)})
-	genotypeRate_results<-data.frame(keyName=names(genotypeRate_results), value=genotypeRate_results,row.names=NULL)
-	colnames(genotypeRate_results)<-c("Locus_ID","GenotypeRate")
-	
-	#calculate minor allele frequency and major allele frequency
-	getAlleleFreqs<-function(alleleFreqsCombinedData){
-		Locus_ID<-as.character(alleleFreqsCombinedData[1])
-		#get unique alleles
-		alleles<-unlist(str_split(unlist(alleleFreqsCombinedData[3]),","))
-		#get counts and frequency for each unique allele
-		alleleCounts<-unlist(lapply(alleles, function(x) sum(str_count(as.character(unlist(alleleFreqsCombinedData[4:length(alleleFreqsCombinedData)])),x))))
-		alleleFreqs<-alleleCounts/sum(alleleCounts)
-		#get minimum frequency and maximum frequency
-		minFreq<-min(alleleFreqs)
-		maxFreq<-max(alleleFreqs)
-		#combine all frequencies into comma delimited string
-		allFreqs<-paste(round(alleleFreqs,digits=2),collapse=",")
-		#combine and return minFreq,maxFreq,allFreqs
-		freqResults<-paste(Locus_ID,minFreq,maxFreq,alleleFreqsCombinedData[3],allFreqs,sep=" ")
-		return(freqResults)
-	}
-	alleleFreqsCombinedData<-cbind(locusTable,genotypes)
-	alleleFreqs_results<-as.data.frame(apply(alleleFreqsCombinedData,1,getAlleleFreqs),row.names=NULL)
-	alleleFreqs_results<-data.frame(str_split_fixed(alleleFreqs_results[,1]," ",5))
-	colnames(alleleFreqs_results)<-c("Locus_ID","minFreq","maxFreq","alleles","allFreqs")
-	#alleleFreqs_results
-	
-	####################################################################################################
-	
-	#calculate contamination score, this applies a binomial test to read counts from heterozygous genotypes
-	#the contamination score is the proportion of heterozygous genotypes that failed the binomial test for each sample
-	
-	#function to create hetMatrix, 1 is heterozygous, 0 is homozygous
-	idHets<-function(genos){
-	  alleles<-str_split(genos,",")
-	  hetCount<-unlist(lapply(alleles,function(x) length(unique(x))))
-	  hetCount[hetCount!=2]<-0
-	  hetCount[hetCount==2]<-1
-	  return(hetCount)
-	}
-
-	#function to run binomial test
-	binomTest<-function(reads){
-	  ########binomial test doesn't work for haplotypes as written
-	  #should be able to work for haplotypes as long as locus is diploid
-	  #work on fixing, for now check if there are more than two alleles and set all reads to 0 if that is the case_when
-	  #can't directly check for more than two alleles because splitting alleles previously into allele1 and allele2 forced
-	  #counts into two columns.
-	  #if more than two alleles, conversion to number in the second column results in NA.
-	  #check for NA and if present reset all A1 and A2 in this code to 0
-	  A1<-as.numeric(str_split_fixed(reads,",",2)[,1])
-	  A2<-as.numeric(str_split_fixed(reads,",",2)[,2])
-	  A1NA<-sum(is.na(A1))
-	  A2NA<-sum(is.na(A2))
-
-	  if(A1NA>0|A2NA>0){
-	    A1<-0
-		A2<-0
-	  }
-
-	  tot<-A1+A2
-	  
-	  if(tot!=0){
-		result<-binom.test(A1, tot, 0.5, alternative=c("two.sided"), conf.level = 0.95)
-		return(result$p.value)
-	  }else{
-		return(NA)
-	  }
-	}
-
-	#function to manage binomial test
-	testHet<-function(reads){
-	  binomTest_results<-unlist(lapply(reads,binomTest))
-	  numOutlier<-sum(binomTest_results<=0.05,na.rm=TRUE)
-	  numHet<-sum(!is.na(binomTest_results))
-	  #result is number of genotypes that failed binomial test over total number of heterozygous genotypes for each sample
-	  result<-numOutlier/numHet
-	  return(result)
-	}
-
-	#make matrix where heterozygous genotypes are 1 and homozygous genotypes are 0
-	hetMatrix<-apply(genotypes,1,function(x){idHets(x)})
-
-	#######################################################
-	#this step causes problems if loci have more than two alleles, work on fixing...
-
-	#split reads into allele 1 and allele 2
-	allele1<-apply(alleleReads,1,function(x) as.numeric(str_split_fixed(x,",",2)[,1]))
-	allele2<-apply(alleleReads,1,function(x) as.numeric(str_split_fixed(x,",",2)[,2]))
-
-	#multiply by het matrix to keep only counts from heterozygous genotypes
-	allele1HetCounts<-allele1*hetMatrix
-	allele2HetCounts<-allele2*hetMatrix
-	
-	
-	#recombine counts so only heterozygous genotypes from original count data are retained
-	combinedHetCounts<-paste(allele1HetCounts,allele2HetCounts,sep=",")
-	#reset dimensions and reassign column names
-	dim(combinedHetCounts)<-c(dim(allele1HetCounts)[1],dim(allele1HetCounts)[2])
-	colnames(combinedHetCounts)<-colnames(allele1HetCounts)
-
-
-	#run function to get heterozygous contamination score for all samples
-	hetContaminationResults<-apply(combinedHetCounts,2,testHet)
-	hetContaminationResults<-data.frame(Locus_ID=names(hetContaminationResults),conScore=hetContaminationResults,stringsAsFactors=FALSE,row.names=NULL)
-	
-	
-	####################################################################################################
-	
-	#combine results and return
-	depth_geno<-merge(calcReadDepth_results, genotypeRate_results)
-	all_combined<-merge(depth_geno,alleleFreqs_results)
-	
-	all_combined<-merge(all_combined,hetContaminationResults)
-	
-	all_combined$Locus_ID<-as.character(all_combined$Locus_ID)
-	#ensure appropriate columns are numeric
-	all_combined$AvgReadDepth<-as.numeric(as.character(all_combined$AvgReadDepth))
-	all_combined$GenotypeRate<-as.numeric(as.character(all_combined$GenotypeRate))
-	all_combined$minFreq<-as.numeric(as.character(all_combined$minFreq))
-	all_combined$maxFreq<-as.numeric(as.character(all_combined$maxFreq))
-	#set final column names
-	colnames(all_combined)<-c("Locus_ID","AvgReadDepth","GenotypeRate","minAF","majAF","alleles","allFreqs","conScore")
-	
-	return(all_combined)
+gt_called <- function(genotypes) {
+  !is.na(genotypes) & genotypes != "0" & genotypes != "00"
 }
 
+gt_call_tokens <- function(values, locus, samples, alleles = NULL, ploidy = NULL) {
+  called <- gt_called(values)
+  if (!is.null(alleles) && "00" %in% alleles) called <- called | (!is.na(values) & values == "00")
+  values[!called] <- ""
+  tokens <- strsplit(values, ",", fixed = TRUE)
+  for (i in which(called)) {
+    if (!grepl("^[^,[:space:]]+(,[^,[:space:]]+)*$", values[i]) ||
+        (!is.null(ploidy) && length(tokens[[i]]) != ploidy) ||
+        (!is.null(alleles) && any(!tokens[[i]] %in% alleles))) {
+      stop("Invalid genotype at locus ", locus, ", sample ", samples[i], call. = FALSE)
+    }
+  }
+  tokens
+}
 
-#calculate sample genotype rate
-sampleGenoRate<-function(genotypes){
-	#missing genotypes are coded as 0
-	#calculate genotype rate as proportion of non-zero genotypes for each locus
-	genotypeRate_results<-apply(genotypes,2,function(x){(length(x)-sum(x=="0"))/length(x)})
-	genotypeRate_results<-data.frame(keyName=names(genotypeRate_results), value=genotypeRate_results,row.names=NULL)
-	colnames(genotypeRate_results)<-c("sample","GenotypeRate")
-	return(genotypeRate_results)
+gt_ratio <- function(numerator, denominator) {
+  ratio <- numerator / denominator
+  ratio[rep_len(denominator == 0, length(ratio))] <- NA_real_
+  ratio
+}
+
+gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
+  calls <- gt_grid(genotypes, "genotypes")
+  if (is.null(locusTable)) {
+    loci <- data.frame(Locus_ID = rownames(calls))
+  } else {
+    loci <- gt_loci(locusTable)
+    calls <- gt_align_grid(calls, loci, "genotypes")
+  }
+  samples <- colnames(calls)
+  reads <- gt_align_grid(alleleReads, loci, "alleleReads", samples)
+  depth <- matrix(0, nrow(calls), ncol(calls))
+  balance <- matrix(NA_real_, nrow(calls), ncol(calls))
+  heterozygous <- called <- matrix(FALSE, nrow(calls), ncol(calls))
+  min_af <- max_af <- rep(NA_real_, nrow(calls))
+  frequencies <- rep(NA_character_, nrow(calls))
+
+  for (i in seq_len(nrow(calls))) {
+    alleles <- if (!is.null(locusTable)) strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    locus <- loci$Locus_ID[i]
+    tokens <- gt_call_tokens(calls[i, ], locus, samples, alleles, loci$ploidy[i])
+    counts <- gt_parse_counts(reads[i, ], locus, samples, if (!is.null(alleles)) length(alleles))
+    depth[i, ] <- vapply(counts, sum, numeric(1))
+    called[i, ] <- lengths(tokens) > 0
+    heterozygous[i, ] <- vapply(tokens, function(x) length(unique(x)) > 1L, logical(1))
+    if (!is.null(alleles) && any(called[i, ])) {
+      dosage <- tabulate(match(unlist(tokens, use.names = FALSE), alleles), nbins = length(alleles))
+      freq <- dosage / sum(dosage)
+      min_af[i] <- min(freq)
+      max_af[i] <- max(freq)
+      frequencies[i] <- paste(round(freq, 2), collapse = ",")
+    }
+    for (j in which(heterozygous[i, ] & lengths(tokens) == 2L)) {
+      if (is.null(alleles) && length(counts[[j]]) != 2L) next
+      selected <- if (is.null(alleles)) counts[[j]] else counts[[j]][match(tokens[[j]], alleles)]
+      total <- sum(selected)
+      if (total > 0) {
+        balance[i, j] <- min(1, 2 * pbinom(min(selected), total, 0.5))
+      }
+    }
+  }
+
+  locus <- data.frame(
+    Locus_ID = loci$Locus_ID,
+    AvgReadDepth = gt_ratio(rowSums(depth), rowSums(depth > 0)),
+    GenotypeRate = gt_ratio(rowSums(called), ncol(calls)),
+    minAF = min_af, majAF = max_af, alleles = if (is.null(locusTable)) rep(NA_character_, nrow(loci)) else loci$alleles,
+    allFreqs = frequencies,
+    conScore = gt_ratio(rowSums(balance <= 0.05, na.rm = TRUE), rowSums(!is.na(balance))),
+    Called = rowSums(called),
+    BalanceEligible = rowSums(!is.na(balance)),
+    stringsAsFactors = FALSE
+  )
+  sample <- data.frame(
+    sample = if (is.null(samples)) character() else samples,
+    GenotypeRate = gt_ratio(colSums(called), nrow(calls)),
+    Heterozygosity = gt_ratio(colSums(heterozygous), nrow(calls)),
+    conScore = gt_ratio(colSums(balance <= 0.05, na.rm = TRUE), colSums(!is.na(balance))),
+    HeterozygosityCalled = gt_ratio(colSums(heterozygous), colSums(called)),
+    Called = colSums(called),
+    BalanceEligible = colSums(!is.na(balance)),
+    stringsAsFactors = FALSE
+  )
+  list(locus = locus[order(locus$Locus_ID), ], sample = sample[order(sample$sample), ])
+}
+
+summarizeGTscore <- function(alleleReads, locusTable, genotypes) {
+  gt_qc(genotypes, alleleReads, locusTable)$locus
+}
+
+sampleGenoRate <- function(genotypes) {
+  genotypes <- gt_grid(genotypes, "genotypes")
+  data.frame(sample = colnames(genotypes), GenotypeRate = gt_ratio(colSums(gt_called(genotypes)), nrow(genotypes)))
 }
 
 #PLOT GENOTYPE RESULTS
@@ -725,85 +645,8 @@ alignMatchedSeqs<-function(referenceSeqs=NULL,primerProbes,matchedReads,minReads
 ########################################################################
 
 #summarize sample genotype rate and heterozygosity
-summarizeSamples<-function(genotypes, alleleReads){
-	#missing genotypes are coded as 0
-	#calculate genotype rate as proportion of non-zero genotypes for each locus
-	genotypeRate_results<-apply(genotypes,2,function(x){(length(x)-sum(x=="0"))/length(x)})
-	genotypeRate_results<-data.frame(keyName=names(genotypeRate_results), value=genotypeRate_results,row.names=NULL)
-	colnames(genotypeRate_results)<-c("sample","GenotypeRate")
-	
-	#calculate heterozygosity
-	#function to count number of heterozygous genotypes
-	#need to split genotypes by , then compare alleles to estimate heterozygosity
-	countHets<-function(genos){
-		alleles<-str_split(genos,",")
-		hetCount<-sum(unlist(lapply(alleles,function(x) length(unique(x))))>1)
-		return(hetCount)
-	}
-	heterozygosity_results<-apply(genotypes,2,function(x){countHets(x)/length(x)})
-	heterozygosity_results<-data.frame(keyName=names(heterozygosity_results), value=heterozygosity_results,row.names=NULL)
-	colnames(heterozygosity_results)<-c("sample","Heterozygosity")
-	
-	#calculate contamination score, this applies a binomial test to read counts from heterozygous genotypes
-	#the contamination score is the proportion of heterozygous genotypes that failed the binomial test for each sample
-	
-	#function to create hetMatrix, 1 is heterozygous, 0 is homozygous
-	idHets<-function(genos){
-	  alleles<-str_split(genos,",")
-	  hetCount<-unlist(lapply(alleles,function(x) length(unique(x))))
-	  hetCount[hetCount!=2]<-0
-	  hetCount[hetCount==2]<-1
-	  return(hetCount)
-	}
-
-	#function to run binomial test
-	binomTest<-function(reads){
-	  A1<-as.numeric(str_split_fixed(reads,",",2)[,1])
-	  A2<-as.numeric(str_split_fixed(reads,",",2)[,2])
-	  tot<-A1+A2
-
-	  if(tot!=0){
-		result<-binom.test(A1, tot, 0.5, alternative=c("two.sided"), conf.level = 0.95)
-		return(result$p.value)
-	  }else{
-		return(NA)
-	  }
-	}
-
-	#function to manage binomial test
-	testHet<-function(reads){
-	  binomTest_results<-unlist(lapply(reads,binomTest))
-	  numOutlier<-sum(binomTest_results<=0.05,na.rm=TRUE)
-	  numHet<-sum(!is.na(binomTest_results))
-	  #result is number of genotypes that failed binomial test over total number of heterozygous genotypes for each sample
-	  result<-numOutlier/numHet
-	  return(result)
-	}
-
-	#make matrix where heterozygous genotypes are 1 and homozygous genotypes are 0
-	hetMatrix<-apply(genotypes,2,function(x){idHets(x)})
-
-	#split reads into allele 1 and allele 2
-	allele1<-apply(alleleReads,2,function(x) as.numeric(str_split_fixed(x,",",2)[,1]))
-	allele2<-apply(alleleReads,2,function(x) as.numeric(str_split_fixed(x,",",2)[,2]))
-
-	#multiply by het matrix to keep only counts from heterozygous genotypes
-	allele1HetCounts<-allele1*hetMatrix
-	allele2HetCounts<-allele2*hetMatrix
-
-	#recombine counts so only heterozygous genotypes from original count data are retained
-	combinedHetCounts<-paste(allele1HetCounts,allele2HetCounts,sep=",")
-	#reset dimensions and reassign column names
-	dim(combinedHetCounts)<-c(dim(allele1HetCounts)[1],dim(allele1HetCounts)[2])
-	colnames(combinedHetCounts)<-colnames(allele1HetCounts)
-
-	#run function to get heterozygous contamination score for all samples
-	hetContaminationResults<-apply(combinedHetCounts,2,testHet)
-	hetContaminationResults<-data.frame(sample=names(hetContaminationResults),conScore=hetContaminationResults,stringsAsFactors=FALSE,row.names=NULL)
-	
-	sampleSummary<-merge(genotypeRate_results,heterozygosity_results)
-	sampleSummary<-merge(sampleSummary,hetContaminationResults)
-	return(sampleSummary)
+summarizeSamples <- function(genotypes, alleleReads, locusTable = NULL) {
+  gt_qc(genotypes, alleleReads, locusTable)$sample
 }
 
 #generate ratio and scatter plots of genotypes for samples

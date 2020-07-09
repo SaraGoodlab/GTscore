@@ -1,0 +1,21 @@
+source("GTscore.R")
+
+calls <- matrix(c("C,A", "0", "G,G", "A,C", NA, "T,T", "A,A", "G,T", "G,G"), 3,
+                dimnames = list(c("L1", "L2", "L3"), c("A", "B", "C")))
+all <- IDduplicateSamples(calls, blockSize = 1L)
+stopifnot(identical(as.character(all$Sample1), c("A", "A", "B")), identical(as.character(all$Sample2), c("B", "C", "C")))
+stopifnot(all(all$matchedGenotypes == c(1, 1, 0)), all(all$commonGenotypes == 2))
+calls[which(calls == "0")] <- NA
+stopifnot(identical(IDduplicateSamples(calls), all))
+stopifnot(nrow(IDduplicateSamples(calls[, 1, drop = FALSE])) == 0)
+one <- IDduplicateSamples(calls[1, , drop = FALSE], MAF = 0.1)
+stopifnot(all(one$totalLoci == 1), identical(one$matchedGenotypes, c(1, 0, 0)))
+none <- IDduplicateSamples(calls, MAF = 1)
+stopifnot(all(none$commonGenotypes == 0), all(is.na(none$proportionMatch)), all(is.na(none$proportionCommon)))
+filtered <- IDduplicateSamples(calls, minMatch = 0.5, minCommon = 0.5)
+stopifnot(identical(filtered, all[1:2, ]))
+out <- tempfile()
+IDduplicateSamples(calls, minMatch = 0.5, minCommon = 0.5, filename = out)
+streamed <- read.delim(out)
+stopifnot(isTRUE(all.equal(filtered, streamed)))
+unlink(out)

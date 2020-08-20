@@ -19,19 +19,24 @@ use Excel::Writer::XLSX::Utility;
 #	6/30/2018
 #--------------------------------------------------------------------------------
 
-my$alignmentFile=$ARGV[0];
-my($fileName,$ext)=split '\.', $alignmentFile, 2;
-my$excelFile=$fileName.".xlsx";
+my $alignmentFile = $ARGV[0];
+die "Usage: perl formatMSAalignments.pl alignment.tsv [output.xlsx]\n"
+    unless defined($alignmentFile) && -f $alignmentFile;
+my $excelFile = $ARGV[1];
+if (!defined $excelFile) {
+    $excelFile = $alignmentFile;
+    $excelFile =~ s/\.[^\/\\.]+\z//;
+    $excelFile .= ".xlsx";
+}
 
-#initialize workbook
-my$workbook=Excel::Writer::XLSX->new($excelFile);
+my $workbook = Excel::Writer::XLSX->new($excelFile) or die "Cannot write $excelFile\n";
 my$worksheet=$workbook->add_worksheet();
 my$format = $workbook->add_format();
 $format->set_align( 'center' );
 
 
 #open file and write to excel
-open(ALIGNED,"<$alignmentFile")||die "cannot open $alignmentFile:$!";
+open(ALIGNED,"<",$alignmentFile)||die "cannot open $alignmentFile:$!";
 my$header=<ALIGNED>;
 my@seqs;
 my@seqs2;
@@ -172,4 +177,4 @@ $worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
 	}
 );
 
-$workbook->close();
+$workbook->close() or die "Cannot finish writing $excelFile\n";

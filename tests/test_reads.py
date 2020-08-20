@@ -167,5 +167,20 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(self.table("GTscore_individualSummary.txt")[1][8], "1")
 
 
+    def test_mismatches_keep_first_row_and_wrapped_reference(self):
+        self.write("ref.fasta", ">L1 full label\nAA\nAR\n")
+        self.write(
+            "matched.tsv",
+            "Sample\tLocus\tSequence\tCount\ns\tL1_1\tACAG\t7\ns\tL1_1\tAAA\t2\n",
+        )
+        result = self.run_perl(
+            "seqMismatchPositions.pl", "--amplicons", "ref.fasta", "--matchedSeqs", "matched.tsv",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("mismatchPositions_primerProbe.txt"), [
+            ["Locus", "RefSeq", "Mismatches"], ["L1_1", "AAAR", "0,7,0,0"],
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

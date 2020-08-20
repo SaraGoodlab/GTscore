@@ -3,10 +3,7 @@
 #                                   POLYGEN REGENOTYPING CALCULATIONS
 #
 ################################################################################################
-library(stringr)
 library(ggplot2)
-library(pbapply)
-library(dplyr)
 
 gt_check_ids <- function(ids, size, label) {
   if (length(ids) != size || anyNA(ids) || any(!nzchar(ids))) {
@@ -399,375 +396,191 @@ sampleGenoRate <- function(genotypes) {
   data.frame(sample = colnames(genotypes), GenotypeRate = gt_ratio(colSums(gt_called(genotypes)), nrow(genotypes)))
 }
 
-#PLOT GENOTYPE RESULTS
-#This code works for bi-allelic data only
-#Plotting ratios for more than two alleles requires three-dimensional space,
-#Plotting in three-dimensional space is possible but requires significant revision
-
-plotGenotypes<-function(locusTable,alleleReads,genotypes,type="ratio",savePlot="N",saveDir=""){
-	#remove correction factor column from locusTable (if present)
-	if("correctionFactors" %in% colnames(locusTable)){
-		locusTable<-locusTable %>% select(-correctionFactors)
-	}
-	#combine data to allow running through apply
-	#add a column specifying the number of columns for each section
-	#genotypes, total allele reads, and allele ratios should all have the same number of columns
-	sectionColumns<-dim(genotypes)[2]
-	combinedData<-cbind(locusTable,sectionColumns,genotypes,alleleReads)
-	#use invisible to suppress stdout from dev.off() while allowing errors to print
-	invisible(pbapply(combinedData,1,plotGenotypes_setup,type,savePlot,saveDir))
+gt_output_dir <- function(path) {
+  if (is.null(path) || !nzchar(path)) path <- "."
+  if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE)) {
+    stop("Cannot create output directory ", path, call. = FALSE)
+  }
+  path
 }
 
-plotGenotypes_setup<-function(genoData,type,savePlot,saveDir){
-	#separate data into categories
-	locusTable<-genoData[1:3]
-	sectionColumns<-as.numeric(genoData[4])
-	genotypesStart<-5
-	genotypesEnd<-5+sectionColumns-1
-	alleleReadsStart<-genotypesEnd+1
-	alleleReadsEnd<-alleleReadsStart+sectionColumns-1
-	genotypes<-genoData[genotypesStart:genotypesEnd]
-	alleleReads<-genoData[alleleReadsStart:alleleReadsEnd]
-	#split reads by allele
-	alleleReads_1<-str_split_fixed(alleleReads,",",2)[,1]
-	alleleReads_2<-str_split_fixed(alleleReads,",",2)[,2]
-	#combine results into data frame
-	combinedData<-data.frame(genotypes,alleleReads_1,alleleReads_2,stringsAsFactors=FALSE)
-	combinedData$alleleReads_1<-as.numeric(combinedData$alleleReads_1)
-	combinedData$alleleReads_2<-as.numeric(combinedData$alleleReads_2)
-	#calculate total reads
-	combinedData$totalReads<-combinedData$alleleReads_1+combinedData$alleleReads_2
-	#calculate read ratio
-	combinedData$ratios<-combinedData$alleleReads_1/combinedData$totalReads
-	
-	#calculate summary statistics
-	genotypeRate<-(length(combinedData$genotypes)-sum(combinedData$genotypes=="0"))/length(combinedData$genotypes)
-	genotypeRate<-round(genotypeRate, digits=2)
-	averageReadDepth<-mean(combinedData$totalReads)
-	averageReadDepth<-round(averageReadDepth, digits=2)
-
-	#plot results, exclude ratios with NA from plot to prevent warnings  
-	locusID<-locusTable[1]
-	summaryText=paste("average depth: ",averageReadDepth,"					","genotype_rate: ", genotypeRate,sep=" ")
-	
-	if(type=="ratio"){
-		genoPlot<-ggplot()+geom_histogram(data=combinedData,aes(ratios,color=genotypes, fill=genotypes),binwidth=0.01,alpha=0.5,na.rm=TRUE)+
-		xlim(-0.01,1.01)+labs(title=locusID,x="Allele Ratio",y="Frequency",subtitle=summaryText)+
-		theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-	}else if(type=="scatter"){
-		genoPlot<-ggplot()+geom_point(data=combinedData,aes(x=alleleReads_1,y=alleleReads_2,color=genotypes))+
-		xlim(range(combinedData$alleleReads_1,combinedData$alleleReads_2))+
-		ylim(range(combinedData$alleleReads_1,combinedData$alleleReads_2))+
-		labs(title=locusID,x="Allele 1 Reads",y="Allele 2 Reads",subtitle=summaryText)+coord_fixed(ratio=1)+
-		theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-	}
-	#save plot if specified
-	if(savePlot=="Y"){
-		JPGoutfile<-paste(saveDir,"/",locusID,"_",type,".jpg",sep="")
-		jpeg(file=JPGoutfile)
-		print(genoPlot)
-		#capture.output(dev.off(),file=NULL)
-		dev.off()
-		
-	}else{
-		print(genoPlot)
-	}
+gt_safe_names <- function(ids) {
+  make.unique(gsub("[^A-Za-z0-9_.-]", "_", ids), sep = "_")
 }
 
+gt_plot_inputs <- function(locusTable, alleleReads, genotypes, diploid_only) {
+  loci <- gt_loci(locusTable)
+  genotypes <- gt_align_grid(genotypes, loci, "genotypes")
+  samples <- colnames(genotypes)
+  reads <- gt_align_grid(alleleReads, loci, "alleleReads", samples)
+  biallelic <- lengths(strsplit(loci$alleles, ",", fixed = TRUE)) == 2L
+  if (diploid_only) biallelic <- biallelic & loci$ploidy == 2L
+  loci <- loci[biallelic, ]
+  reads <- reads[biallelic, , drop = FALSE]
+  first <- second <- matrix(0, nrow(reads), ncol(reads), dimnames = dimnames(reads))
+  for (i in seq_len(nrow(reads))) {
+    counts <- gt_parse_counts(reads[i, ], loci$Locus_ID[i], samples, 2L)
+    first[i, ] <- vapply(counts, `[[`, numeric(1), 1L)
+    second[i, ] <- vapply(counts, `[[`, numeric(1), 2L)
+  }
+  list(first = first, second = second, calls = genotypes[biallelic, , drop = FALSE])
+}
 
-
-summarizeMismatches<-function(mismatchData,saveDir){
-  for(i in 1:dim(mismatchData)[1]){
-    locusID<-mismatchData$Locus[i]
-    locusSeq<-mismatchData$RefSeq[i]
-    locusMismatches<-mismatchData$Mismatches[i]
-    mismatchByPositions<-as.numeric(unlist(str_split(locusMismatches,",")))
-    #mismatchByPositions<-as.numeric(mismatchByPositions)
-    mismatchPositions<-as.numeric(seq(1,length(mismatchByPositions),by=1))
-    #mismatchPositions<-as.numeric(mismatchPositions)
-    seqBases<-unlist(str_split(locusSeq,""))
-    mismatchPlotData<-data.frame(cbind(mismatchPositions,mismatchByPositions))
-    locusLabel<-paste("Locus",locusID,sep=" ")
-    annotateYpos<-(-1*max(mismatchByPositions)/100)
-    plot<-ggplot()+geom_point(data=mismatchPlotData,aes(x=mismatchPositions,y=mismatchByPositions))+
-      annotate("text",x=mismatchPositions,y=annotateYpos,label=seqBases,hjust=0.5,vjust=1,family="mono")+
-      ggtitle(locusLabel)+xlab("Position")+ylab("Mismatches")+theme_bw()+theme(plot.title=element_text(hjust=0.5))+
-      geom_line(data=mismatchPlotData,aes(x=mismatchPositions,y=mismatchByPositions))
-    
-    JPGoutfile<-paste(saveDir,"/",locusID,".jpg",sep="")
-    jpeg(file=JPGoutfile, width=960, height=960)
-    print(plot)
-    dev.off()
+gt_genotype_plot <- function(first, second, calls, type, title, by_sample) {
+  calls[!gt_called(calls)] <- "no-call"
+  d <- data.frame(first, second, ratio = gt_ratio(first, first + second), calls)
+  d$state <- vapply(strsplit(d$calls, ",", fixed = TRUE), function(tokens) {
+    if (identical(tokens, "no-call")) "no-call"
+    else if (length(unique(tokens)) > 1L) "heterozygous" else "homozygous"
+  }, character(1))
+  caption <- if (!by_sample) {
+    paste("Mean depth", round(mean(first + second), 2), "· Genotype rate", round(mean(calls != "no-call"), 2))
+  }
+  plot <- ggplot(d) + theme_bw() + labs(title = title, subtitle = caption)
+  if (type == "ratio") {
+    layer <- if (by_sample) {
+      geom_histogram(aes(x = ratio), binwidth = 0.01, na.rm = TRUE)
+    } else {
+      geom_histogram(aes(x = ratio, fill = calls), binwidth = 0.01, alpha = 0.5, na.rm = TRUE)
+    }
+    if (!by_sample) plot <- plot + labs(fill = "Genotype")
+    plot + layer + xlim(-0.01, 1.01) + labs(x = "Allele ratio", y = "Frequency")
+  } else {
+    layer <- if (by_sample) geom_point(aes(first, second, color = state)) else {
+      geom_point(aes(first, second, color = calls))
+    }
+    plot + layer + coord_fixed() + labs(x = "Allele 1 reads", y = "Allele 2 reads", color = "Genotype")
   }
 }
 
-
-
-#Generate alignments of reference sequences, amplified sequences, primers, and probes
-require(msa)
-require(Biostrings)
-library(tools)
-#library(plyr)
-library(utils)
-
-alignMatchedSeqs<-function(referenceSeqs=NULL,primerProbes,matchedReads,minReads=1,maxAlignedSeqs=100,type="primerProbe",saveDir=""){
-  outDir=paste(saveDir,"/",sep="")
-  #loci<-unique(primerProbes$Locus)
-  loci<-primerProbes
-  for (x in 1:dim(loci)[1]){
-    locus<-loci$Locus[x]
-    if(type=="primerProbe"){
-		locusSNP<-paste(loci$Locus[x],loci$SNP[x],sep="_")
-		locusReads<-matchedReads[matchedReads$Locus==locusSNP,]
-		#make new column of combined locus name and SNP position
-		primerProbes$LocusSNP<-paste(primerProbes$Locus,primerProbes$SNPpos,sep="_")
-		#filter to retain probes from one locus
-		probes<-primerProbes[primerProbes$LocusSNP==locusSNP,]
-		#convert problem characters in locus name
-		safeLocusName<-gsub("-","_",locusSNP)
-		safeLocusName<-gsub("\\.","_",safeLocusName)
-		safeLocusName<-gsub("'","prime",safeLocusName)
-	}else if(type=="primer"){
-		locusReads<-matchedReads[matchedReads$Locus==locus,]
-		#filter to retain probes from one locus
-		probes<-primerProbes[primerProbes$Locus==locus,]
-		#convert problem characters in locus name
-		safeLocusName<-gsub("-","_",locus)
-		safeLocusName<-gsub("\\.","_",safeLocusName)
-		safeLocusName<-gsub("'","prime",safeLocusName)
-	}
-	
-	
-	if(dim(locusReads)[1]>0){
-		#filter to retain unique reads and sum counts for each unique read
-		uniqueLocusReads<-aggregate(Count ~ Sequence, data=locusReads, sum)
-	}else{
-		if(type=="primerProbe"){
-			noReads<-paste(locusSNP,"No Reads", sep=" ")
-		}else if(type=="primer"){
-			noReads<-paste(locus,"No Reads", sep=" ")
-		}
-		print(noReads)
-		next
-	}
-	if(max(uniqueLocusReads$Count>=minReads)){
-		uniqueLocusReads<-uniqueLocusReads[uniqueLocusReads$Count>=minReads,]
-		#restrict MSA alignment to N unique sequences ranked by number of reads (high to low)
-		uniqueLocusReads<-head(uniqueLocusReads[order(-uniqueLocusReads$Count),], n=maxAlignedSeqs)
-		
-		#make fasta file of retained sequences
-		makeFasta<-function(refSeq=NULL,sequences,probes,safeLocusName){
-		  #initialize fasta output file
-		  fastaOut<-paste(outDir,safeLocusName,".fasta",sep="")
-		  cat(NULL,file=fastaOut,append=FALSE)
-		  if(!is.null(refSeq)){
-			  #add reference sequence to fasta file
-			  cat(">Reference",as.character(refSeq$refSeq),sep="\n",file=fastaOut,append=TRUE)
-		  }
-		  #add matched sequence reads to fasta file
-		  for (i in 1:dim(sequences)[1]){
-			#locusName<-paste(">",sequences$Locus[i],"Reads: ", sequences$Count[i],sep="")
-			locusName<-paste(">", sequences$Count[i], "Reads",sep=" ")
-			locusSequence<-as.character(sequences$Sequence[i])
-			cat(locusName,locusSequence,sep="\n",file=fastaOut,append=TRUE)
-		  }
-		  for (i in 1:dim(probes)[1]){
-			probe1Name<-">probe1"
-			probe2Name<-">probe2"
-			#primer<-as.character(probes$Primer[i])
-			probe1<-as.character(probes$Probe1[i])
-			probe2<-as.character(probes$Probe2[i])
-			#replace any brackets in probe with IUB code
-			probe1<-str_replace_all(probe1,c("\\[AG\\]"="R","\\[GA\\]"="R","\\[CT\\]"="Y","\\[TC\\]"="Y","\\[GT\\]"="K","\\[TG\\]"="K","\\[AC\\]"="M","\\[CA\\]"="M","\\[GC\\]"="S","\\[CG\\]"="S","\\[AT\\]"="W","\\[TA\\]"="W"))
-			probe2<-str_replace_all(probe2,c("\\[AG\\]"="R","\\[GA\\]"="R","\\[CT\\]"="Y","\\[TC\\]"="Y","\\[GT\\]"="K","\\[TG\\]"="K","\\[AC\\]"="M","\\[CA\\]"="M","\\[GC\\]"="S","\\[CG\\]"="S","\\[AT\\]"="W","\\[TA\\]"="W"))
-			
-			cat(probe1Name,probe1,sep="\n",file=fastaOut,append=TRUE)
-			cat(probe2Name,probe2,sep="\n",file=fastaOut,append=TRUE)
-		  }
-		}
-		
-		if(is.null(referenceSeqs)){
-			makeFasta(sequences=uniqueLocusReads,probes=probes,safeLocusName=safeLocusName)
-		}else{
-			#filter to retain reference sequence from one locus
-			refSeq<-referenceSeqs[as.character(referenceSeqs$Locus)==as.character(locus),]
-			#force uppercase to prevent errors in sequence alignment
-			refSeq$refSeq<-toupper(refSeq$refSeq)
-			
-			makeFasta(refSeq,uniqueLocusReads,probes,safeLocusName)
-		}
-		
-		#load fasta file of retained sequences
-		locusSequences<-readAAStringSet(paste(outDir,safeLocusName,".fasta",sep=""))
-		#align sequences
-		#use capture.output to suppress stdout from msa alignment
-		capture.output(locusAlignments<-msa(locusSequences),file=NULL)
-		#convert alignments to dataframe
-		seqCount<-names(locusAlignments@unmasked)
-		seq<-paste(locusAlignments)
-		seqDF<-data.frame(seqCount, seq)
-		#head(seqDF)
-		
-		#write dataframe output
-		dfOut<-paste(outDir,safeLocusName,".txt",sep="")
-		write.table(seqDF,dfOut,sep="\t",quote=FALSE,row.names=FALSE)
-		
-		#call formatMSAalignments.pl to convert file to conditionally formatted excel file
-		formatMSAcmd<-paste("perl formatMSAalignments.pl", dfOut, sep=" ")
-		system(formatMSAcmd)
-		
-		#report that locus sequence alignment was completed
-		if(type=="primerProbe"){
-			completed<-paste(locusSNP,"completed", sep=" ")
-		}else if(type=="primer"){
-			completed<-paste(locus,"completed", sep=" ")
-		}
-		print(completed)
-	  }else{
-	  	if(type=="primerProbe"){
-			noReads<-paste(locusSNP,"No Reads", sep=" ")
-		}else if(type=="primer"){
-			noReads<-paste(locus,"No Reads", sep=" ")
-		}
-		print(noReads)
-	  }
-	}
+gt_genotype_plots <- function(locusTable, alleleReads, genotypes, type, savePlot, saveDir, by_sample) {
+  type <- match.arg(type, c("ratio", "scatter"))
+  savePlot <- match.arg(savePlot, c("N", "Y"))
+  input <- gt_plot_inputs(locusTable, alleleReads, genotypes, by_sample)
+  if (!length(input$calls)) return(invisible(NULL))
+  ids <- if (by_sample) colnames(input$calls) else rownames(input$calls)
+  if (savePlot == "Y") {
+    files <- file.path(gt_output_dir(saveDir), paste0(gt_safe_names(ids), "_", type, ".jpg"))
+  }
+  for (i in seq_along(ids)) {
+    select <- function(x) if (by_sample) x[, i] else x[i, ]
+    plot <- gt_genotype_plot(select(input$first), select(input$second), select(input$calls),
+                             type, ids[i], by_sample)
+    if (savePlot == "Y") {
+      ggsave(files[i], plot, width = 6, height = 6, dpi = 100)
+    } else {
+      print(plot)
+    }
+  }
+  invisible(NULL)
 }
 
+plotGenotypes <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = "N", saveDir = "") {
+  gt_genotype_plots(locusTable, alleleReads, genotypes, type, savePlot, saveDir, FALSE)
+}
 
+plotGenotypes_sample <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = "N", saveDir = "") {
+  gt_genotype_plots(locusTable, alleleReads, genotypes, type, savePlot, saveDir, TRUE)
+}
 
-########################################################################
-#
-#
-#                               DEVELOPMENT
-#
-#
-########################################################################
+summarizeMismatches <- function(mismatchData, saveDir) {
+  gt_required_columns(mismatchData, c("Locus", "RefSeq", "Mismatches"), "mismatchData")
+  out <- gt_output_dir(saveDir)
+  ids <- gt_safe_names(mismatchData$Locus)
+  for (i in seq_len(nrow(mismatchData))) {
+    locus <- mismatchData$Locus[i]
+    bases <- strsplit(mismatchData$RefSeq[i], "", fixed = TRUE)[[1]]
+    counts <- gt_parse_counts(mismatchData$Mismatches[i], locus, "mismatch summary", length(bases))[[1]]
+    data <- data.frame(position = seq_along(bases), mismatches = counts, base = bases)
+    plot <- ggplot(data, aes(position, mismatches)) + geom_point() + geom_line() +
+      geom_text(aes(y = -max(counts)/30, label = base), family = "mono") +
+      labs(title = locus, x = "Position", y = "Mismatches") + theme_bw()
+    ggsave(file.path(out, paste0(ids[i], ".jpg")), plot, width = 8, height = 6, dpi = 120)
+  }
+  invisible(NULL)
+}
 
-#summarize sample genotype rate and heterozygosity
+gt_required_columns <- function(value, columns, label) {
+  if (!is.data.frame(value) || anyDuplicated(names(value)) || !all(columns %in% names(value))) {
+    stop(label, " requires columns: ", paste(columns, collapse = ", "), call. = FALSE)
+  }
+}
+
+gt_probe_template <- function(probe) {
+  # The display sequence uses one symbol per token, independent of the matching quantifier.
+  probe <- gsub("[?+*]|\\{[0-9]+(,[0-9]*)?\\}", "", toupper(probe))
+  classes <- gregexpr("\\[[ACGT]+\\]", probe)
+  parts <- regmatches(probe, classes)
+  code <- Biostrings::IUPAC_CODE_MAP
+  if (length(parts[[1]])) {
+    regmatches(probe, classes) <- list(vapply(parts[[1]], function(x) {
+      bases <- sort(unique(strsplit(gsub("[^ACGT]", "", x), "", fixed = TRUE)[[1]]))
+      names(code)[match(paste(bases, collapse = ""), unname(code))]
+    }, character(1)))
+  }
+  probe
+}
+
+alignMatchedSeqs <- function(referenceSeqs = NULL, primerProbes, matchedReads, minReads = 1,
+                             maxAlignedSeqs = 100, type = "primerProbe", saveDir = "",
+                             xlsx = TRUE, formatter = "formatMSAalignments.pl") {
+  type <- match.arg(type, c("primerProbe", "primer"))
+  probe_cols <- c("Locus", "Probe1", "Probe2", if (type == "primerProbe") "SNPpos")
+  gt_required_columns(primerProbes, probe_cols, "primerProbes")
+  gt_required_columns(matchedReads, c("Locus", "Sequence", "Count"), "matchedReads")
+  if (!is.null(referenceSeqs)) {
+    gt_required_columns(referenceSeqs, c("Locus", "refSeq"), "referenceSeqs")
+    gt_check_ids(referenceSeqs$Locus, nrow(referenceSeqs), "reference IDs")
+  }
+  if (!is.numeric(minReads) || length(minReads) != 1L || !is.finite(minReads) || minReads < 1 ||
+      !is.numeric(maxAlignedSeqs) || length(maxAlignedSeqs) != 1L || !is.finite(maxAlignedSeqs) ||
+      maxAlignedSeqs < 1 || maxAlignedSeqs != floor(maxAlignedSeqs)) {
+    stop("minReads must be positive and maxAlignedSeqs must be a positive integer", call. = FALSE)
+  }
+  if (!is.numeric(matchedReads$Count) || any(!is.finite(matchedReads$Count) | matchedReads$Count < 0)) {
+    stop("matchedReads must have nonnegative numeric counts", call. = FALSE)
+  }
+  if (!requireNamespace("msa", quietly = TRUE) || !requireNamespace("Biostrings", quietly = TRUE)) {
+    stop("Multiple sequence alignment requires the Bioconductor packages msa and Biostrings", call. = FALSE)
+  }
+  if (xlsx && !file.exists(formatter)) stop("Cannot find workbook formatter ", formatter, call. = FALSE)
+  out <- gt_output_dir(saveDir)
+  ids <- if (type == "primerProbe") paste(primerProbes$Locus, primerProbes$SNPpos, sep = "_") else primerProbes$Locus
+  unique_ids <- unique(ids)
+  safe <- gt_safe_names(unique_ids)
+  for (i in seq_along(unique_ids)) {
+    id <- unique_ids[i]
+    rows <- which(ids == id)
+    reads <- matchedReads[which(matchedReads$Locus == id), , drop = FALSE]
+    if (!nrow(reads)) next
+    reads$Sequence <- toupper(reads$Sequence)
+    reads <- aggregate(Count ~ Sequence, data = reads, FUN = sum)
+    reads <- reads[reads$Count >= minReads, , drop = FALSE]
+    reads <- head(reads[order(-reads$Count, reads$Sequence), , drop = FALSE], maxAlignedSeqs)
+    if (!nrow(reads)) next
+    ref <- toupper(referenceSeqs$refSeq[which(referenceSeqs$Locus == primerProbes$Locus[rows[1]])])
+    probes <- as.vector(rbind(primerProbes$Probe1[rows], primerProbes$Probe2[rows]))
+    probe_ids <- as.vector(rbind(paste0("probe1_", seq_along(rows)), paste0("probe2_", seq_along(rows))))
+    sequences <- Biostrings::DNAStringSet(c(ref, reads$Sequence, vapply(probes, gt_probe_template, character(1))))
+    names(sequences) <- c(rep("Reference", length(ref)), paste0("read", seq_len(nrow(reads)), "_", reads$Count), probe_ids)
+    fasta <- file.path(out, paste0(safe[i], ".fasta"))
+    Biostrings::writeXStringSet(sequences, fasta)
+    aligned <- Biostrings::unmasked(msa::msa(sequences, method = "ClustalW", order = "input"))
+    table <- file.path(out, paste0(safe[i], ".txt"))
+    write.table(data.frame(seqCount = names(aligned), seq = as.character(aligned)), table,
+                quote = FALSE, row.names = FALSE, sep = "\t")
+    if (xlsx) {
+      workbook <- file.path(out, paste0(safe[i], ".xlsx"))
+      status <- system2("perl", shQuote(c(formatter, table, workbook)))
+      if (!identical(status, 0L)) stop("Workbook formatter failed for ", id, " (status ", status, ")", call. = FALSE)
+    }
+  }
+  invisible(NULL)
+}
+
 summarizeSamples <- function(genotypes, alleleReads, locusTable = NULL) {
   gt_qc(genotypes, alleleReads, locusTable)$sample
 }
-
-#generate ratio and scatter plots of genotypes for samples
-plotGenotypes_sample<-function(locusTable,alleleReads,genotypes,type="ratio",savePlot="N",saveDir=""){
-  #remove correction factor column from locusTable (if present)
-  if("correctionFactors" %in% colnames(locusTable)){
-    locusTable<-locusTable %>% select(-correctionFactors)
-  }
-  #combine data to allow running through apply
-  #add a column specifying the number of columns for each section
-  #genotypes, total allele reads, and allele ratios should all have the same number of columns
-  sectionColumns<-dim(genotypes)[2]
-  combinedData<-cbind(locusTable,sectionColumns,genotypes,alleleReads)
-  #use invisible to suppress stdout from dev.off() while allowing errors to print
-  
-  #invisible(pbapply(combinedData,1,plotGenotypes_sample_setup,type,savePlot,saveDir))
-  
-  #send allele reads only for plotting
-  #remove paralogs since these are expected to have heterozygous ratios that differ from 1:1
-  alleleReads<-alleleReads[rownames(alleleReads) %in% locusTable$Locus_ID[locusTable$ploidy==2],]
-  #formattedReads<-rbind(colnames(alleleReads),alleleReads)
-  
-  #filter genotypes and add below allele reads
-  genotypes<-genotypes[row.names(genotypes) %in% locusTable$Locus_ID[locusTable$ploidy==2],]
-
-  formattedReads<-rbind(colnames(alleleReads),alleleReads,genotypes)
-  
-  invisible(pbapply(formattedReads,2,plotGenotypes_sample_setup,type,savePlot,saveDir))
-}
-
-plotGenotypes_sample_setup<-function(genoData,type,savePlot,saveDir){
-  ##separate data into categories
-  #locusTable<-genoData[1:3]
-  #sectionColumns<-as.numeric(genoData[4])
-  #genotypesStart<-5
-  #genotypesEnd<-5+sectionColumns-1
-  #alleleReadsStart<-genotypesEnd+1
-  #alleleReadsEnd<-alleleReadsStart+sectionColumns-1
-  #genotypes<-genoData[genotypesStart:genotypesEnd]
-  #alleleReads<-genoData[alleleReadsStart:alleleReadsEnd]
-  
-  #need to separate alleleReads from genotypes
-  #allele reads are first half of data, genotypes are second
-  alleleEnd<-(length(genoData)/2)+0.5
-  
-  alleleReads<-genoData[2:alleleEnd]
-
-  
-  genotypes<-genoData[(alleleEnd+1):length(genoData)]
-  
-
-  #convert genotypes to 0 (homozygous) or 1 (heterozygous)
-  #split genotypes by allele
-  genoAllele_1<-str_split_fixed(genotypes,",",2)[,1]
-  genoAllele_2<-str_split_fixed(genotypes,",",2)[,2]
-  hetGenos<-genoAllele_1==genoAllele_2
-  #assign NA to no-call genotypes, otherwise these are counted as homozygous
-  hetGenos[genotypes=="0"]<-NA
-  hetGenos[genotypes=="00"]<-NA
-  #multiply results by 1 to convert true false to numeric
-  hetGenos<-hetGenos*1
-  #convert NA to no-call to allow plotting of samples with no called genotypes
-  hetGenos[is.na(hetGenos)]<-"no-call"
-  
-  #split reads by allele
-  alleleReads_1<-str_split_fixed(alleleReads,",",2)[,1]
-  alleleReads_2<-str_split_fixed(alleleReads,",",2)[,2]
-  ##combine results into data frame
-  #combinedData<-data.frame(genotypes,alleleReads_1,alleleReads_2,stringsAsFactors=FALSE)
-  combinedData<-data.frame(alleleReads_1,alleleReads_2,stringsAsFactors=FALSE)
-  combinedData$alleleReads_1<-as.numeric(combinedData$alleleReads_1)
-  combinedData$alleleReads_2<-as.numeric(combinedData$alleleReads_2)
-  #calculate total reads
-  combinedData$totalReads<-combinedData$alleleReads_1+combinedData$alleleReads_2
-  #calculate read ratio
-  combinedData$ratios<-combinedData$alleleReads_1/combinedData$totalReads
-  
-  #add het genotypes to combined data
-  combinedData$hetGenos<-hetGenos
-  
-  ##calculate summary statistics
-  #genotypeRate<-(length(combinedData$genotypes)-sum(combinedData$genotypes=="0"))/length(combinedData$genotypes)
-  #genotypeRate<-round(genotypeRate, digits=2)
-  averageReadDepth<-mean(as.numeric(combinedData$totalReads))
-  averageReadDepth<-round(averageReadDepth, digits=2)
-  
-  #plot results, exclude ratios with NA from plot to prevent warnings  
-  sampleID<-genoData[1]
-  #summaryText=paste("average depth: ",averageReadDepth,"					","genotype_rate: ", genotypeRate,sep=" ")
-  #summaryText=paste("average depth: ",averageReadDepth,"					","genotype_rate: TODO", sep=" ")
-  
-  if(type=="ratio"){
-    #genoPlot<-ggplot()+geom_histogram(data=combinedData,aes(ratios,color=genotypes, fill=genotypes),binwidth=0.01,alpha=0.5,na.rm=TRUE)+
-    genoPlot<-ggplot()+geom_histogram(data=combinedData,aes(ratios),binwidth=0.01,alpha=0.5,na.rm=TRUE)+
-      #xlim(-0.01,1.01)+labs(title=sampleID,x="Allele Ratio",y="Frequency",subtitle=summaryText)+
-      xlim(-0.01,1.01)+labs(title=sampleID,x="Allele Ratio",y="Frequency")+
-      #theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-      theme_bw()+theme(plot.title=element_text(hjust=0.5))
-  }else if(type=="scatter"){
-    #genoPlot<-ggplot()+geom_point(data=combinedData,aes(x=alleleReads_1,y=alleleReads_2,color=genotypes))+
-    genoPlot<-ggplot()+geom_point(data=combinedData,aes(x=alleleReads_1,y=alleleReads_2,color=as.factor(hetGenos)))+
-      xlim(range(combinedData$alleleReads_1,combinedData$alleleReads_2))+
-      ylim(range(combinedData$alleleReads_1,combinedData$alleleReads_2))+
-      #labs(title=sampleID,x="Allele 1 Reads",y="Allele 2 Reads",subtitle=summaryText)+coord_fixed(ratio=1)+
-      labs(title=sampleID,x="Allele 1 Reads",y="Allele 2 Reads",color="Het Genotype")+coord_fixed(ratio=1)+
-      #theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-      theme_bw()+theme(plot.title=element_text(hjust=0.5))
-  }
-  #save plot if specified
-  if(savePlot=="Y"){
-    JPGoutfile<-paste(saveDir,"/",sampleID,"_",type,".jpg",sep="")
-    jpeg(file=JPGoutfile)
-    print(genoPlot)
-    #capture.output(dev.off(),file=NULL)
-    dev.off()
-    
-  }else{
-    print(genoPlot)
-  }
-}
-
 
 ################################################################################################
 #
@@ -793,17 +606,10 @@ genotypeSex<-function(locusReads,sexLocus,controlLocus,p_thresh=0.05,epsilon=0.0
   #genotype with polygen
   sexLocus_genotypes<-polyGen(sexLocusTable,sexLocus_alleleReads,p_thresh,epsilon)
   
-  #combine results into data framealleleReads<-genoData[2:length(genoData)]
-  #split reads by allele
-  alleleReads_1<-str_split_fixed(sexLocus_alleleReads,",",2)[,1]
-  alleleReads_2<-str_split_fixed(sexLocus_alleleReads,",",2)[,2]
-  #combine results into data frame
-  genotypes<-t(sexLocus_genotypes)
-  genotypes<-genotypes[,1]
-  combinedData<-data.frame(samples=colnames(locusReads),alleleReads_1,alleleReads_2,genotypes,stringsAsFactors=FALSE)
-  combinedData$alleleReads_1<-as.numeric(combinedData$alleleReads_1)
-  combinedData$alleleReads_2<-as.numeric(combinedData$alleleReads_2)
-  
+  combinedData <- data.frame(samples = colnames(reads), alleleReads_1 = depth[[1]],
+                             alleleReads_2 = depth[[2]], genotypes = unname(sexLocus_genotypes[1, ]),
+                             row.names = colnames(reads), stringsAsFactors = FALSE)
+
   #plot genotypes
   if(plotGenotypes=="Y"){
    plotGenotypes(sexLocusTable, sexLocus_alleleReads, sexLocus_genotypes, type='scatter', savePlot="Y", saveDir=saveDir)
@@ -814,157 +620,69 @@ genotypeSex<-function(locusReads,sexLocus,controlLocus,p_thresh=0.05,epsilon=0.0
 }
 
 
-#adjust read counts using correction factors
+# Read correction truncates fractional counts toward zero, matching the Campbell calculation.
+gt_correct_locus <- function(values, alleles, factors, locus, samples) {
+  factors <- suppressWarnings(as.numeric(strsplit(as.character(factors), ",", fixed = TRUE)[[1]]))
+  if (length(factors) != 2L || any(!is.finite(factors))) {
+    stop("Expected two numeric correction factors at locus ", locus, call. = FALSE)
+  }
+  if (length(alleles) != 2L) stop("Read correction requires two alleles at locus ", locus, call. = FALSE)
+  counts <- gt_parse_counts(values, locus, samples, 2L)
+  counts <- matrix(unlist(counts, use.names = FALSE), nrow = 2L)
+  adjusted <- trunc(counts - outer(factors, colSums(counts) / 4))
+  if (any(!is.finite(adjusted))) stop("Read correction overflow at locus ", locus, call. = FALSE)
+  adjusted[adjusted <= 0] <- 0
+  adjusted
+}
+
 gt_apply_correction <- function(locusTable, readCounts, process) {
   loci <- gt_loci(locusTable)
   reads <- gt_align_grid(readCounts, loci, "readCounts")
-  if (!"correctionFactors" %in% names(loci)) {
-    stop("locusTable must include correctionFactors", call. = FALSE)
-  }
+  if (!"correctionFactors" %in% names(loci)) stop("locusTable must include correctionFactors", call. = FALSE)
   result <- matrix(character(), nrow(reads), ncol(reads), dimnames = dimnames(reads))
   if (!length(reads)) return(result)
 
   for (i in seq_len(nrow(loci))) {
-    factors <- strsplit(as.character(loci$correctionFactors[i]), ",", fixed = TRUE)[[1]]
-    if (length(factors) != 2L || any(!is.finite(suppressWarnings(as.numeric(factors))))) {
-      stop("Expected two numeric correction factors at locus ", loci$Locus_ID[i], call. = FALSE)
-    }
-    if (length(strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]) != 2L) {
-      stop("Read correction requires two alleles at locus ", loci$Locus_ID[i], call. = FALSE)
-    }
-    counts <- gt_parse_counts(reads[i, ], loci$Locus_ID[i], colnames(reads), 2L)
-    values <- vapply(counts, paste, character(1), collapse = ",")
-    result[i, ] <- process(c(loci$Locus_ID[i], loci$ploidy[i], loci$alleles[i],
-                            loci$correctionFactors[i], values))
+    alleles <- strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    counts <- gt_correct_locus(reads[i, ], alleles, loci$correctionFactors[i], loci$Locus_ID[i], colnames(reads))
+    result[i, ] <- process(counts, alleles)
   }
   result
 }
 
+gt_format_counts <- function(counts, alleles) {
+  sprintf("%.0f,%.0f", counts[1, ], counts[2, ])
+}
+
+gt_campbell_calls <- function(counts, alleles) {
+  ratio <- ifelse(counts[1, ] == 0, 0.1, counts[1, ]) / ifelse(counts[2, ] == 0, 0.1, counts[2, ])
+  calls <- rep("00", length(ratio))
+  enough <- colSums(counts) >= 10
+  calls[enough & ratio >= 10] <- paste(alleles[1], alleles[1], sep = ",")
+  calls[enough & ratio <= 0.1] <- paste(alleles[2], alleles[2], sep = ",")
+  calls[enough & ratio > 0.5 & ratio <= 2] <- paste(alleles, collapse = ",")
+  calls
+}
+
 correctReads <- function(locusTable, readCounts) {
-  gt_apply_correction(locusTable, readCounts, readCorrection)
+  gt_apply_correction(locusTable, readCounts, gt_format_counts)
 }
 
-readCorrection<-function(readData){
-  #get alleles for locus
-  allele1<-str_split_fixed(readData[3],",",2)[,1]
-  allele2<-str_split_fixed(readData[3],",",2)[,2]
-  #get genotypes
-  A1hom<-paste(allele1,allele1,sep=",")
-  Het<-paste(allele1,allele2,sep=",")
-  A2hom<-paste(allele2,allele2,sep=",")
-  
-  #get correction factors
-  A1corr<-as.numeric(str_split_fixed(readData[4],",",2)[,1])
-  A2corr<-as.numeric(str_split_fixed(readData[4],",",2)[,2])
-  
-  #subset combined data to allele reads
-  reads<-readData[5:length(readData)]
-  #get reads for allele 1, allele 2, and combined reads
-  allele1Reads<-as.numeric(str_split_fixed(reads,",",2)[,1])
-  allele2Reads<-as.numeric(str_split_fixed(reads,",",2)[,2])
-  sum_xy=allele1Reads+allele2Reads
-  
-  #make dataframe to store data
-  genoData<-data.frame(allele1Reads,allele2Reads,sum_xy,stringsAsFactors=FALSE)
-  head(genoData)
-  #adjust allele counts using correction factor
-  #counts are coerced to integers to repliate behavior of campbell pipeline.
-  #not that this is not the same as rounding.  
-  #values of 3.2 and 3.8 will both give integers of 3
-  genoData<-genoData %>% mutate(allele1Count = as.integer(allele1Reads - (sum_xy/4*A1corr))) %>%
-    mutate(allele2Count = as.integer(allele2Reads - (sum_xy/4*A2corr)))
-  
-  head(genoData)
-  
-  #set negative reads to 0
-  genoData$allele1Count[genoData$allele1Count<0]<-0
-  genoData$allele2Count[genoData$allele2Count<0]<-0
-  
-  #combine reads and return
-  newReads<-paste(genoData$allele1Count,genoData$allele2Count,sep=",")
-  return(newReads)
-}
-
-#genotype using same method as Campbell GTseq genotyper
 campbellStyle <- function(locusTable, readCounts) {
-  gt_apply_correction(locusTable, readCounts, campbellType)
+  gt_apply_correction(locusTable, readCounts, gt_campbell_calls)
 }
 
-campbellType<-function(readData){
-  #get alleles for locus
-  allele1<-str_split_fixed(readData[3],",",2)[,1]
-  allele2<-str_split_fixed(readData[3],",",2)[,2]
-  #get genotypes
-  A1hom<-paste(allele1,allele1,sep=",")
-  Het<-paste(allele1,allele2,sep=",")
-  A2hom<-paste(allele2,allele2,sep=",")
-  
-  #get correction factors
-  A1corr<-as.numeric(str_split_fixed(readData[4],",",2)[,1])
-  A2corr<-as.numeric(str_split_fixed(readData[4],",",2)[,2])
-
-  #subset combined data to allele reads
-  reads<-readData[5:length(readData)]
-  #get reads for allele 1, allele 2, and combined reads
-  allele1Reads<-as.numeric(str_split_fixed(reads,",",2)[,1])
-  allele2Reads<-as.numeric(str_split_fixed(reads,",",2)[,2])
-  sum_xy=allele1Reads+allele2Reads
-  
-  #make dataframe to store data
-  genoData<-data.frame(allele1Reads,allele2Reads,sum_xy,stringsAsFactors=FALSE)
-  head(genoData)
-  #adjust allele counts using correction factor
-  #counts are coerced to integers to repliate behavior of campbell pipeline.
-  #not that this is not the same as rounding.  
-  #values of 3.2 and 3.8 will both give integers of 3
-  genoData<-genoData %>% mutate(allele1Count = as.integer(allele1Reads - (sum_xy/4*A1corr))) %>%
-                         mutate(allele2Count = as.integer(allele2Reads - (sum_xy/4*A2corr)))
-  
-  head(genoData)
-  
-  #set negative reads to 0
-  genoData$allele1Count[genoData$allele1Count<0]<-0
-  genoData$allele2Count[genoData$allele2Count<0]<-0
-  
-  head(genoData)
-  
-
-  #Fix allele counts to non-zero number for division ratio calculation...
-  genoData<-genoData %>% mutate(A1fix=case_when(allele1Count==0 ~ 0.1,
-                                                allele1Count!=0 ~ allele1Count),
-                         A2fix=case_when(allele2Count==0 ~ 0.1,
-                                                allele2Count!=0 ~ allele2Count),
-                         ratio=A1fix/A2fix)
-  
-  
-  head(genoData)
-  
-  #initialize genotypes as "00"
-  genoData$geno="00"
-  #use TRUE as catch-all statement at end of case_when to replace unmatched conditions with the original value "00
-  genoData<-genoData %>% mutate(geno=case_when((allele1Count+allele2Count)<10 ~ "00",
-                                               ratio >= 10 ~ A1hom,
-											   ratio <10 & ratio > 5 ~ "00",
-                                               ratio <= 0.1 ~ A2hom,
-                                               ratio <= 0.5 ~ "00",
-                                               ratio <= 2 ~ Het,
-                                               TRUE ~ .$geno))
-  
-  #initialize genotype classification as NA
-  genoData$genoClass="NA"
-  genoData<-genoData %>% mutate(genoClass=case_when((allele1Count+allele2Count)<10 ~ "NA",
-                                                    ratio >= 10 ~ "A1HOM",
-													ratio <10 & ratio > 5 ~ "00",
-                                                    ratio <= 0.1 ~ "A2HOM",
-                                                    ratio <= 0.5 ~ "in-betweeners",
-                                                    ratio <= 2 ~ "HET"))
-  #return(genoData$ratio)
-  return(genoData$geno)
-  #return(genoData$allele1Count)
-  #return(genoData$allele2Count)
+gt_correct_row <- function(readData, process) {
+  alleles <- strsplit(readData[[3]], ",", fixed = TRUE)[[1]]
+  values <- readData[-seq_len(4)]
+  samples <- if (is.null(names(values))) as.character(seq_along(values)) else names(values)
+  counts <- gt_correct_locus(values, alleles, readData[[4]], readData[[1]], samples)
+  process(counts, alleles)
 }
 
+readCorrection <- function(readData) gt_correct_row(readData, gt_format_counts)
 
+campbellType <- function(readData) gt_correct_row(readData, gt_campbell_calls)
 
 IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon = NULL,
                                filename = NULL, blockSize = 128L) {

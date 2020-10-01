@@ -1,186 +1,188 @@
-##################
-#GENOTYPING
-##################
+#!/usr/bin/env Rscript
 
-#set working directory, change working directory as needed
-genotypeDirectory="K:/CODE/GTscore/ForDistribution"
-setwd(genotypeDirectory)
-source("GTscore.R")
+gt_pipeline_usage <- function() {
+  cat(
+    "Usage: Rscript GTscore_pipeline.R --out-dir NEW_DIRECTORY [options]\n",
+    "  Start from read tables: --locus-table FILE --allele-reads FILE\n",
+    "  Start from FASTQs:       --panel FILE --samples FILE [--in-dir DIR] [--input-format auto|fq|fastqgz]\n",
+    "  Options:\n",
+    "    --mode singleSNPs|haplotypes|both   Default singleSNPs, both requires FASTQ inputs\n",
+    "    --use-full-primer --allele-order alphabetical|original\n",
+    "    --p-thresh VALUE --epsilon VALUE --correct-reads\n",
+    "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
+    "    --min-match VALUE --min-common VALUE   Filter duplicate comparisons\n",
+    sep = ""
+  )
+}
 
-#SHOW GENOTYPING USING TEST DATASET FOR SPEED
-singleSNP_locusTable<-read.delim("LocusTable_singleSNPs.txt",header=TRUE)
-singleSNP_alleleReads<-read.delim("AlleleReads_singleSNPs.txt",header=TRUE,row.names=1)
+gt_pipeline_options <- function(args) {
+  options <- list(out_dir = "", locus_table = "", allele_reads = "", panel = "", samples = "",
+                  in_dir = "", input_format = "auto", mode = "singleSNPs", use_full_primer = FALSE,
+                  allele_order = "alphabetical", p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE,
+                  genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
+                  min_match = NA_real_, min_common = NA_real_)
+  seen <- character()
+  i <- 1L
+  while (i <= length(args)) {
+    option <- args[i]
+    key <- gsub("-", "_", sub("^--", "", option), fixed = TRUE)
+    if (!startsWith(option, "--") || !key %in% names(options)) stop("Unknown option ", option, call. = FALSE)
+    if (key %in% seen) stop("Repeated option ", option, call. = FALSE)
+    seen <- c(seen, key)
+    if (is.logical(options[[key]])) {
+      options[[key]] <- TRUE
+    } else {
+      i <- i + 1L
+      if (i > length(args) || startsWith(args[i], "--")) stop("Missing value for ", option, call. = FALSE)
+      value <- args[i]
+      if (is.numeric(options[[key]])) {
+        value <- suppressWarnings(as.numeric(value))
+        if (!is.finite(value)) stop("Invalid numeric value for ", option, call. = FALSE)
+      }
+      options[[key]] <- value
+    }
+    i <- i + 1L
+  }
+  options
+}
 
-haplotype_locusTable<-read.delim("LocusTable_haplotypes.txt",header=TRUE)
-haplotype_alleleReads<-read.delim("AlleleReads_haplotypes.txt",header=TRUE,row.names=1)
+gt_pipeline_fastqs <- function(manifest, input_dir) {
+  lines <- readLines(manifest, warn = FALSE)
+  lines <- lines[nzchar(lines)]
+  if (length(lines) && tolower(lines[1]) == "sample\tpath") lines <- lines[-1]
+  entries <- strsplit(lines, "\t", fixed = TRUE)
+  if (!length(entries) || any(!lengths(entries) %in% c(1L, 2L))) {
+    stop("Expected one FASTQ path or Sample and Path per line in ", manifest, call. = FALSE)
+  }
+  paths <- vapply(entries, function(fields) fields[length(fields)], character(1))
+  if (nzchar(input_dir)) {
+    relative <- !grepl("^(/|[A-Za-z]:[/\\\\]|\\\\)", paths)
+    paths[relative] <- file.path(input_dir, paths[relative])
+  }
+  paths
+}
 
-#generate singleSNP genotypes
-polyGenResults_singleSNP<-polyGen(singleSNP_locusTable,singleSNP_alleleReads)
-#look at first five rows and columns
-polyGenResults_singleSNP[1:5,1:5]
-#write results
-write.table(polyGenResults_singleSNP,"polyGenResults_singleSNP.txt",quote=FALSE,sep="\t")
+gt_pipeline_table <- function(path, row_names = NULL) {
+  read.delim(path, header = TRUE, row.names = row_names, check.names = FALSE,
+             stringsAsFactors = FALSE, colClasses = "character", quote = "", comment.char = "")
+}
 
+gt_pipeline_tsv <- function(data, path, row_names = FALSE) {
+  write.table(data, file = path, sep = "\t", quote = FALSE, row.names = row_names,
+              col.names = if (row_names) NA else TRUE)
+}
 
-#generate haplotype genotypes
-polyGenResults_haplotypes<-polyGen(haplotype_locusTable,haplotype_alleleReads)
-#look at first five rows and columns
-polyGenResults_haplotypes[1:5,1:5]
-#write results to file
-write.table(polyGenResults_haplotypes,"polyGenResults_haplotypes.txt",quote=FALSE,sep="\t")
+gt_pipeline <- function(args, script_dir) {
+  if (!length(args) || identical(args, "--help")) {
+    gt_pipeline_usage()
+    return(invisible(NULL))
+  }
+  options <- gt_pipeline_options(args)
+  raw <- nzchar(options$panel) || nzchar(options$samples)
+  tables <- nzchar(options$locus_table) || nzchar(options$allele_reads)
+  if (raw == tables || (raw && !(nzchar(options$panel) && nzchar(options$samples))) ||
+      (tables && !(nzchar(options$locus_table) && nzchar(options$allele_reads)))) {
+    stop("Supply either --panel and --samples or --locus-table and --allele-reads", call. = FALSE)
+  }
+  if (!nzchar(options$out_dir)) stop("--out-dir is required", call. = FALSE)
+  mode <- match.arg(options$mode, c("singleSNPs", "haplotypes", "both"))
+  options$input_format <- match.arg(options$input_format, c("auto", "fq", "fastqgz"))
+  options$allele_order <- match.arg(options$allele_order, c("alphabetical", "original"))
+  if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
+  if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
+  modes <- if (mode == "both") c("singleSNPs", "haplotypes") else mode
+  if (nzchar(options$metadata) && !options$rubias) stop("--metadata requires --rubias", call. = FALSE)
+  if ((!is.na(options$min_match) || !is.na(options$min_common)) && !options$duplicates) {
+    stop("--min-match and --min-common require --duplicates", call. = FALSE)
+  }
 
+  source(file.path(script_dir, "GTscore.R"), local = TRUE)
+  gt_validate_probability(options$p_thresh, "p-thresh")
+  gt_validate_probability(options$epsilon, "epsilon", allow_one = FALSE)
+  for (field in c("min_match", "min_common")) {
+    if (!is.na(options[[field]])) gt_validate_probability(options[[field]], field)
+  }
 
-#convert polyGen results to genepop data
-#convert single SNP file, paralogs excluded by default
-exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename="polyGenResults_singleSNP_genepop.txt")
-#convert haplotype file, paralogs excluded by default
-exportGenepop(polyGenResults_haplotypes,haplotype_locusTable,filename="polyGenResults_haplotype_genepop.txt")
-#export files with paralogs
-#convert single SNP file
-exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename="polyGenResults_singleSNP_genepop_withParalogs.txt",exportParalogs=TRUE)
-#convert haplotype file
-exportGenepop(polyGenResults_haplotypes,haplotype_locusTable,filename="polyGenResults_haplotype_genepop_withParalogs.txt",exportParalogs=TRUE)
+  out <- sub("[/\\\\]+$", "", options$out_dir)
+  if (!nzchar(out) || file.exists(out) || dir.exists(out)) {
+    stop("Output directory must be new: ", options$out_dir, call. = FALSE)
+  }
+  parent <- normalizePath(gt_output_dir(dirname(out)), winslash = "/", mustWork = TRUE)
+  out <- file.path(parent, basename(out))
+  stage <- tempfile(pattern = ".gtscore-", tmpdir = parent)
+  if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
+  on.exit(unlink(stage, recursive = TRUE))
 
-#convert to rubias format
-#load sample data file
-sampleMetaData<-read.delim("sampleMetaData.txt",header=TRUE)
-#export in rubias format
-exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename="polyGenResults_singleSNP_rubias.txt")
-exportRubias(polyGenResults_haplotypes,haplotype_locusTable,sampleMetaData,filename="polyGenResults_haplotypes_rubias.txt")
+  paths <- if (raw) c(options$panel, options$samples, gt_pipeline_fastqs(options$samples, options$in_dir)) else {
+    c(options$locus_table, options$allele_reads)
+  }
+  if (nzchar(options$metadata)) paths <- c(paths, options$metadata)
+  paths <- unique(normalizePath(paths, winslash = "/", mustWork = TRUE))
+  checksums <- tools::md5sum(paths)
+  if (anyNA(checksums)) stop("Could not fingerprint all run inputs", call. = FALSE)
 
-##################
-#DATA SUMMARIES
-##################
+  if (raw) {
+    counter <- file.path(script_dir, "AmpliconReadCounter.pl")
+    arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
+                   "--i", options$input_format, "--alleleOrder", options$allele_order)
+    if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
+    if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
+    status <- system2("perl", shQuote(arguments))
+    if (!identical(status, 0L)) stop("Read counting failed (status ", status, ")", call. = FALSE)
+  }
 
-#SummarizeData
-#summarize single SNP results
-singleSNP_summary<-summarizeGTscore(singleSNP_alleleReads,singleSNP_locusTable, polyGenResults_singleSNP)
-#view results
-head(singleSNP_summary)
-#write results
-write.table(singleSNP_summary,"singleSNP_summary.txt",quote=FALSE,sep="\t",row.names=FALSE)
+  meta <- if (nzchar(options$metadata)) gt_pipeline_table(options$metadata)
+  for (kind in modes) {
+    locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
+    reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
+    loci <- gt_pipeline_table(locus_path)
+    reads <- gt_pipeline_table(reads_path, row_names = 1L)
+    if (options$correct_reads && kind == "singleSNPs") {
+      reads <- correctReads(loci, reads)
+      gt_pipeline_tsv(reads, file.path(stage, "AlleleReads_singleSNPs_corrected.txt"), row_names = TRUE)
+    }
+    calls <- polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon)
+    summaries <- gt_qc(calls, reads, loci)
+    gt_pipeline_tsv(calls, file.path(stage, paste0("polyGenResults_", kind, ".txt")), row_names = TRUE)
+    gt_pipeline_tsv(summaries$locus, file.path(stage, paste0("locusSummary_", kind, ".tsv")))
+    gt_pipeline_tsv(summaries$sample, file.path(stage, paste0("sampleSummary_", kind, ".tsv")))
+    if (options$genepop) exportGenepop(calls, loci, filename = file.path(stage, paste0("Genepop_", kind, ".txt")))
+    if (options$rubias) exportRubias(calls, loci, meta, filename = file.path(stage, paste0("Rubias_", kind, ".tsv")))
+    if (options$plots) {
+      plotGenotypes(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("locusPlots_", kind)))
+      plotGenotypes_sample(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("samplePlots_", kind)))
+    }
+    if (options$duplicates) {
+      min_match <- if (!is.na(options$min_match)) options$min_match
+      min_common <- if (!is.na(options$min_common)) options$min_common
+      IDduplicateSamples(calls, minMatch = min_match, minCommon = min_common,
+                         filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")))
+    }
+  }
+  revision <- if (nzchar(Sys.which("git"))) {
+    attempt <- suppressWarnings(system2("git", c("-C", shQuote(script_dir), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE))
+    if (is.null(attr(attempt, "status")) && length(attempt)) attempt[1]
+  }
+  perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
+  implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) c("AmpliconReadCounter.pl",
+                                                                  "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm"))
+  code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
+                         paste0("md5.", implementation))
+  details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,
+               R = R.version.string, Perl = perl_version, ggplot2 = as.character(packageVersion("ggplot2")))
+  gt_pipeline_tsv(data.frame(field = names(details), value = unname(details)), file.path(stage, "run.tsv"))
+  gt_pipeline_tsv(data.frame(path = paths, md5 = unname(checksums)), file.path(stage, "inputs.tsv"))
+  writeLines(capture.output(sessionInfo()), file.path(stage, "session-info.txt"))
+  if (file.exists(out) || !file.rename(stage, out)) stop("Cannot publish run directory ", out, call. = FALSE)
+  message("Completed GTscore run in ", out)
+  invisible(out)
+}
 
-#summarize haplotype results
-haplotype_summary<-summarizeGTscore(haplotype_alleleReads,haplotype_locusTable,polyGenResults_haplotypes)
-#view results
-head(haplotype_summary)
-#write results
-write.table(haplotype_summary,"haplotype_summary.txt",quote=FALSE,sep="\t",row.names=FALSE)
-
-#GENERATE PLOTS FOR SINGLE SNP RESULTS
-#plot genotype rate
-ggplot()+geom_histogram(data=singleSNP_summary,aes(x=GenotypeRate),binwidth=0.03)+xlim(0,1)+
-  labs(title="Locus Genotype Rate Single SNP", x="Genotype Rate", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot average read depth for single SNP data
-ggplot()+geom_histogram(data=singleSNP_summary,aes(x=AvgReadDepth),binwidth=20)+
-  labs(title="Average Read Depth Single SNP", x="Average Read Depth", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot genotype rate relative to average depth
-ggplot()+geom_point(data=singleSNP_summary,aes(x=AvgReadDepth,y=GenotypeRate))+ylim(0,1)+
-  labs(title="Genotype Rate vs Average Depth Single SNP", x="Average Depth", y="Genotype Rate")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot distribution of minor allele frequency
-ggplot()+geom_histogram(data=singleSNP_summary,aes(x=minAF))+
-  labs(title="Minor Allele Frequency Single SNP", x="Minor Allele Frequency", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot distribution of major allele frequency
-ggplot()+geom_histogram(data=singleSNP_summary,aes(x=majAF))+
-  labs(title="Major Allele Frequency Single SNP", x="Major Allele Frequency", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#GENERATE PLOTS FOR HAPLOTYPE RESULTS
-#plot genotype rate
-ggplot()+geom_histogram(data=haplotype_summary,aes(x=GenotypeRate),binwidth=0.03)+xlim(0,1)+
-  labs(title="Locus Genotype Rate Haplotypes", x="Genotype Rate", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot average read depth for single SNP data
-ggplot()+geom_histogram(data=haplotype_summary,aes(x=AvgReadDepth),binwidth=20)+
-  labs(title="Average Read Depth Haplotypes", x="Average Read Depth", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot genotype rate relative to average depth
-ggplot()+geom_point(data=haplotype_summary,aes(x=AvgReadDepth,y=GenotypeRate))+ylim(0,1)+
-  labs(title="Genotype Rate vs Average Depth Haplotypes", x="Average Depth", y="Genotype Rate")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot distribution of minor allele frequency
-ggplot()+geom_histogram(data=haplotype_summary,aes(x=minAF))+
-  labs(title="Minor Allele Frequency Haplotypes", x="Minor Allele Frequency", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot distribution of major allele frequency
-ggplot()+geom_histogram(data=haplotype_summary,aes(x=majAF))+
-  labs(title="Major Allele Frequency Haplotypes", x="Major Allele Frequency", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#summarize sample genotype rate
-#calculate genotype rate per sample for single SNP data
-sample_genotypeRate_singleSNP<-sampleGenoRate(polyGenResults_singleSNP)
-write.table(sample_genotypeRate_singleSNP,"sample_genotypeRate_singleSNP.txt",quote=FALSE,sep="\t")
-
-#calculate genotype rate per sample for haplotypes
-sample_genotypeRate_haplotypes<-sampleGenoRate(polyGenResults_haplotypes)
-write.table(sample_genotypeRate_haplotypes,"sample_genotypeRate_haplotypes.txt",quote=FALSE,sep="\t")
-
-#plot genotype rate for single SNP data
-ggplot()+geom_histogram(data=sample_genotypeRate_singleSNP,aes(x=GenotypeRate),binwidth=0.03)+
-  labs(title="Sample Genotype Rate Single SNP", x="Genotype Rate", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot genotype rate for haplotype data
-ggplot()+geom_histogram(data=sample_genotypeRate_haplotypes,aes(x=GenotypeRate),binwidth=0.03)+
-  labs(title="Sample Genotype Rate Single SNP", x="Genotype Rate", y="Count")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-#plot genotype rate relative to reads per sample
-
-#load summary data containing total reads per sample
-GTscore_individualSummary<-read.delim("GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
-#combine individual summary data with sample genotype rate
-GTscore_individualSummary<-merge(GTscore_individualSummary,sample_genotypeRate_singleSNP,by.x="Sample",by.y="sample")
-
-#plot genotype rate vs primer probe reads
-ggplot()+geom_point(data=GTscore_individualSummary,aes(x=Primer.Probe.Reads,y=GenotypeRate))+
-  labs(title="Genotype Rate vs Total Reads", x="Primer Probe Reads", y="Genotype Rate")+
-  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
-
-
-
-#Genotype Plots
-#NOTE: not produced for multi-SNP haplotypes
-#Allele Ratio Plots  
-plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='ratio', savePlot="Y", saveDir="ratioPlots")
-#Scatter Plots 
-plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots")
-
-
-#plot MSA alignments
-#load reference sequences in table format
-referenceSeqs<-read.delim("ampliconRefSeqs.txt", header=TRUE, stringsAsFactors=FALSE )
-#load primer probe file
-primerProbes<-read.delim("PrimerProbeFile.txt", header=TRUE, stringsAsFactors=FALSE)
-#primer aligned reads
-primerMatchedReads<-read.delim("matchedReads_primerAligned.txt", header=TRUE, stringsAsFactors=FALSE)
-alignMatchedSeqs(primerProbes=primerProbes,matchedReads=primerMatchedReads,minReads=20, maxAlignedSeqs=100,type="primer",saveDir="MSA_primerMatched")
-#primer probe aligned reads
-primerProbeMatchedReads<-read.delim("matchedReads_primerProbeAligned.txt", header=TRUE, stringsAsFactors=FALSE)
-alignMatchedSeqs(referenceSeqs, primerProbes=primerProbes, matchedReads=primerProbeMatchedReads,minReads=20, maxAlignedSeqs=100,type="primerProbe",saveDir="MSA_primerProbeMatched")
-
-#plot mismatches by position
-#load results from seqMismatchPositions.pl
-#primer matched sequences
-mismatchPositionData_primer<-read.delim("mismatchPositions_primer.txt", header=TRUE, stringsAsFactors=FALSE)
-#primer probe matched sequences
-mismatchPositionData_primerProbe<-read.delim("mismatchPositions_primerProbe.txt", header=TRUE, stringsAsFactors=FALSE)
-
-#generate plots of mismatches by position
-#primer matched sequences
-summarizeMismatches(mismatchPositionData_primer,saveDir="mismatchPositionPlots_primer")
-#primer probe matched sequences
-summarizeMismatches(mismatchPositionData_primerProbe,saveDir="mismatchPositionPlots_primerProbe")
+if (sys.nframe() == 0L) {
+  invoked <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  script_dir <- dirname(normalizePath(invoked, winslash = "/", mustWork = TRUE))
+  tryCatch(gt_pipeline(commandArgs(TRUE), script_dir), error = function(error) {
+    message("GTscore: ", conditionMessage(error))
+    quit(status = 1L)
+  })
+}

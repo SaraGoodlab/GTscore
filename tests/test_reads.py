@@ -182,5 +182,61 @@ class ReadTests(unittest.TestCase):
         ])
 
 
+    def test_pipeline_from_fastq_to_exports_in_new_run_directory(self):
+        self.write(
+            "run panel.tsv",
+            "Locus\tPloidy\tSNPpos\tAllele1\tAllele2\tProbe1\tProbe2\tPrimer\tCorr1\tCorr2\n"
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\t0\t0\n",
+        )
+        inputs = self.directory / "read files"
+        inputs.mkdir()
+        (inputs / "sample.a.fq").write_text(fastq("AAAACCCCCC") * 20)
+        (inputs / "sample.b.fq").write_text(fastq("AAAACCCCCG") * 20)
+        self.write("sample manifest.tsv", "Sample\tPath\nS-a.1\tsample.a.fq\n002\tsample.b.fq\n")
+        self.write(
+            "metadata.tsv",
+            "sample_type\trepunit\tcollection\tindiv\n"
+            "mixture\tNA\tB\t002\nmixture\tNA\tA\tS-a.1\n",
+        )
+        run_dir = self.output / "run 1"
+        command = [
+            "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", run_dir, "--panel", "run panel.tsv",
+            "--samples", "sample manifest.tsv", "--in-dir", inputs, "--mode", "both",
+            "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
+            "--duplicates", "--plots",
+        ]
+        result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            (run_dir / "polyGenResults_singleSNPs.txt").read_text(),
+            "\tS-a.1\t002\nL1_1\tA,A\tC,C\n",
+        )
+        self.assertIn("002,\t0202", (run_dir / "Genepop_singleSNPs.txt").read_text())
+        rubias = (run_dir / "Rubias_singleSNPs.tsv").read_text()
+        self.assertIn("mixture\tNA\tA\tS-a.1\tA\tA", rubias)
+        self.assertIn("mixture\tNA\tB\t002\tC\tC", rubias)
+        self.assertIn("p_thresh\t0.05", (run_dir / "run.tsv").read_text())
+        self.assertIn("sample.a.fq", (run_dir / "inputs.tsv").read_text())
+        self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
+        self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())
+
+        replay = self.output / "run 2"
+        replay_command = [
+            "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", replay,
+            "--locus-table", run_dir / "LocusTable_singleSNPs.txt",
+            "--allele-reads", run_dir / "AlleleReads_singleSNPs.txt",
+        ]
+        result = subprocess.run(replay_command, cwd=self.directory, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            (replay / "polyGenResults_singleSNPs.txt").read_bytes(),
+            (run_dir / "polyGenResults_singleSNPs.txt").read_bytes(),
+        )
+
+        second = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("Output directory must be new", second.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

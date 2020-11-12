@@ -102,6 +102,22 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.table("AlleleReads_singleSNPs.txt"), [["", "s.a", "s.b"], ["L1_1", "1,1", "0,1"]])
 
+    def test_counter_transposes_multiple_spooled_locus_blocks(self):
+        def primer(i):
+            return "GGGG" + "".join("ACGT"[(i // (4 ** n)) % 4] for n in (3, 2, 1, 0))
+
+        panel = "".join(f"L{i}\t2\t1\tA\tC\tCCCCCC\tCCCCCG\t{primer(i)}\n" for i in range(130))
+        self.write("first.fq", fastq(primer(0) + "TCCCCCC"))
+        self.write("last.fq", fastq(primer(129) + "TCCCCCG"))
+        result = self.count(panel, "first.fq\nlast.fq\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        snps = self.table("AlleleReads_singleSNPs.txt")
+        haplotypes = self.table("AlleleReads_haplotypes.txt")
+        self.assertEqual((len(snps), len(haplotypes)), (131, 131))
+        self.assertEqual(snps[1], ["L0_1", "1,0", "0,0"])
+        self.assertEqual(snps[-1], ["L129_1", "0,0", "0,1"])
+        self.assertEqual(haplotypes[-1], ["L129", "0,0", "0,1"])
+
     def test_counter_rejects_duplicate_and_truncated_inputs(self):
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
         self.write("s.fq", "@bad\nAAAA\n")

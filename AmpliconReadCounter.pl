@@ -4,6 +4,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use Getopt::Long qw(GetOptions);
+use File::Temp qw(tempfile);
 use GTscore::IO qw(read_fastq sample_files validate_id stage_directory publish_outputs
                    output_handle close_output);
 use GTscore::Panel qw(load_panel classify_read haplotype_alleles);
@@ -37,7 +38,21 @@ print {$individual} join("\t", 'Sample', 'Total Reads', 'Off-target Reads', 'Pri
     'Primer Probe Proportion', 'Ambiguous Reads', 'Ambiguous Proportion'), "\n";
 
 my (%locus_primer, %locus_matched, %locus_ambiguous);
-my (@snp_columns, @hap_columns);
+my (@snp_offsets, @hap_offsets);
+my ($spool, $spool_name) = tempfile('counts-XXXXXXXX', DIR => $stage, UNLINK => 1);
+binmode $spool, ':raw' or die "Cannot set count spool mode: $!\n";
+
+sub spool_counts {
+    my ($loci, $counts) = @_;
+    my $start = tell $spool;
+    die "Cannot locate count spool: $!\n" if $start < 0;
+    for my $locus (@$loci) {
+        my $row = $counts->{$locus->{id}} // {};
+        print {$spool} join(',', map { $row->{$_} // 0 } @{$locus->{alleles}}), "\n"
+            or die "Cannot spool counts: $!\n";
+    }
+    return $start;
+}
 for my $entry (@samples) {
     my ($sample, $path) = @$entry;
     my %sequences;
@@ -85,14 +100,8 @@ for my $entry (@samples) {
     print {$individual} join("\t", $sample, $total, @counts[0..2], @proportions[0..2],
                              $counts[3], $proportions[3]), "\n";
 
-    push @snp_columns, [map {
-        my $counts = $snp_counts{$_->{id}} // {};
-        join ',', map { $counts->{$_} // 0 } @{$_->{alleles}};
-    } @{$panel->{snps}}];
-    push @hap_columns, [map {
-        my $counts = $hap_counts{$_->{id}} // {};
-        join ',', map { $counts->{$_} // 0 } @{$_->{alleles}};
-    } @{$panel->{loci}}];
+    push @snp_offsets, spool_counts($panel->{snps}, \%snp_counts);
+    push @hap_offsets, spool_counts($panel->{loci}, \%hap_counts);
 }
 close_output($individual, $individual_name);
 
@@ -109,25 +118,49 @@ for my $locus (@{$panel->{loci}}) {
 close_output($summary, $summary_name);
 
 sub write_tables {
-    my ($kind, $loci, $count_columns, $with_correction) = @_;
+    my ($kind, $loci, $sample_offsets, $with_correction) = @_;
     my $locus_name = "${prefix}LocusTable_$kind.txt";
     my $read_name = "${prefix}AlleleReads_$kind.txt";
     my $locus_table = output_handle($stage, $locus_name);
     my $read_table = output_handle($stage, $read_name);
     print {$locus_table} "Locus_ID\tploidy\talleles", $with_correction ? "\tcorrectionFactors\n" : "\n";
     print {$read_table} join("\t", '', map { $_->[0] } @samples), "\n";
-    for my $i (0..$#$loci) {
-        my $locus = $loci->[$i];
-        my @row = ($locus->{id}, $locus->{ploidy}, join(',', @{$locus->{alleles}}));
-        push @row, join(',', @{$locus->{correction}}) if $with_correction;
-        print {$locus_table} join("\t", @row), "\n";
-        print {$read_table} join("\t", $locus->{id}, map { $_->[$i] } @$count_columns), "\n";
+    my @offsets = @$sample_offsets;
+    # Read enough rows per sample to amortize seeks while bounding the transpose buffer.
+    my $block_size = int(65536 / @samples);
+    $block_size = 1 if $block_size < 1;
+    $block_size = 128 if $block_size > 128;
+    for (my $start = 0; $start < @$loci; $start += $block_size) {
+        my $end = $start + $block_size - 1;
+        $end = $#$loci if $end > $#$loci;
+        my @columns;
+        for my $sample (0..$#samples) {
+            seek $spool, $offsets[$sample], 0 or die "Cannot seek count spool: $!\n";
+            my @cells;
+            for ($start..$end) {
+                my $cell = <$spool>;
+                die "Incomplete count spool for $samples[$sample][0]\n" unless defined $cell;
+                chomp $cell;
+                push @cells, $cell;
+            }
+            $offsets[$sample] = tell $spool;
+            push @columns, \@cells;
+        }
+        for my $i ($start..$end) {
+            my $locus = $loci->[$i];
+            my @row = ($locus->{id}, $locus->{ploidy}, join(',', @{$locus->{alleles}}));
+            push @row, join(',', @{$locus->{correction}}) if $with_correction;
+            print {$locus_table} join("\t", @row), "\n";
+            print {$read_table} join("\t", $locus->{id}, map { $_->[$i - $start] } @columns), "\n";
+        }
     }
     close_output($locus_table, $locus_name);
     close_output($read_table, $read_name);
 }
 
-write_tables('singleSNPs', $panel->{snps}, \@snp_columns, $panel->{correction});
-write_tables('haplotypes', $panel->{loci}, \@hap_columns, 0);
+write_tables('singleSNPs', $panel->{snps}, \@snp_offsets, $panel->{correction});
+write_tables('haplotypes', $panel->{loci}, \@hap_offsets, 0);
+close_output($spool, $spool_name);
+unlink $spool_name or die "Cannot remove the count spool: $!\n";
 publish_outputs($stage, $output_dir);
 print "Counted reads for " . scalar(@samples) . " samples\n";

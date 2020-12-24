@@ -1,0 +1,43 @@
+name: GTscore checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.3.3'
+      - name: Restore pinned R packages
+        run: |
+          mkdir -p .deps
+          export R_LIBS_USER="$PWD/.deps"
+          echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
+          Rscript --vanilla -e 'install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
+      - name: Run tests
+        run: |
+          perl -MIO::Uncompress::Gunzip -e 'print "Perl $^V, Gunzip $IO::Uncompress::Gunzip::VERSION\n"'
+          for test in tests/test-*.R; do Rscript --vanilla "$test"; done
+          python3 tests/test_reads.py
+
+  alignment:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.3.3'
+      - name: Install diagnostic dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libexcel-writer-xlsx-perl
+          mkdir -p .deps
+          export R_LIBS_USER="$PWD/.deps"
+          echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
+          Rscript --vanilla -e 'install.packages(c("renv", "BiocManager"), repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE); BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)'
+      - name: Exercise alignment and workbook export
+        run: GTSCORE_TEST_MSA=1 Rscript --vanilla tests/test-diagnostics.R

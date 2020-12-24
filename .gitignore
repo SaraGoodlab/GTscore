@@ -1,0 +1,5 @@
+/.deps/
+/.Rproj.user/
+/.Rhistory
+/Rplots.pdf
+__pycache__/

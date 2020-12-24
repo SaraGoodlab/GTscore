@@ -6,6 +6,32 @@ Garrett McKinney
 
 <!-- README.md is generated from README.Rmd. Please edit that file -->
 
+## Run GTscore
+
+Install the [core dependencies](DEPENDENCIES.md), then run the command-line workflow with a primer/probe panel and sample manifest. The results directory must be new.
+
+```bash
+Rscript /path/to/GTscore/GTscore_pipeline.R \
+  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --out-dir results --mode both --genepop
+```
+
+The sample manifest can contain one FASTQ path per line or two tab-separated columns named `Sample` and `Path`. Use the two-column form to set sample IDs explicitly. Relative FASTQ paths resolve against `--in-dir` when supplied, or the working directory otherwise. The workflow auto-detects gzip by filename and reads all members of concatenated gzip files.
+
+To start from a pair of existing count tables, pass `--locus-table` and `--allele-reads`, and select either `--mode singleSNPs` or `--mode haplotypes`. Call settings are available as `--p-thresh` and `--epsilon`. Add `--correct-reads` for SNP tables with correction factors, `--rubias --metadata FILE` for Rubias export, or `--duplicates` for duplicate comparisons. Rubias sample metadata uses `sample_type`, `repunit`, `collection`, and `indiv` columns. Run `Rscript GTscore_pipeline.R --help` for all options.
+
+Each completed run includes `run.tsv`, `inputs.tsv`, and `session-info.txt` with settings, input checksums and software versions. The commands below describe the original Chinook example and illustrate how to call the functions individually.
+
+### Read assignment and QC
+
+Reads that support both alleles at a SNP or have probe support at multiple candidate loci contribute to the ambiguous read tally. They contribute zero allele counts. A haplotype requires one allele at every SNP position. With a shared primer prefix, a unique probe match identifies the locus for its summary. A read with primer support alone is counted in a locus summary when the primer identifies one locus.
+
+`GTscore_individualSummary.txt` includes `Ambiguous Reads` and `Ambiguous Proportion`. The locus summary has an ambiguity tally for each candidate locus implicated in an ambiguous read. With `--printDiscarded`, the counter writes separate ambiguous and unmatched sequence files. Use a new output directory or prefix for direct Perl invocations to preserve existing files.
+
+`summarizeSamples()` retains the original per-assayed-locus `Heterozygosity` and adds `HeterozygosityCalled`. The balance score uses eligible diploid heterozygotes. Supply the locus table as the third argument to use the called alleles at multiallelic loci. The summaries include the number of calls and balance tests. A rate with a zero denominator is written as `NA`.
+
+For Genepop, the default export includes diploid loci. The legacy `exportParalogs=TRUE` flag can include haploid loci. Genepop supports those two ploidies. Rubias export uses diploid loci and matches sample metadata by unique `indiv`. [Genepop input format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html) · [Rubias input format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
+
 ## About the data
 
 The raw sequence data used for this example is a subset of the data
@@ -42,43 +68,44 @@ The program:
 
 Input flags for this script are:
 
-  - –p a tab delimited file containing primer/probe information for each
+  - -p a tab delimited file containing primer/probe information for each
     locus
-  - –files a text file containing a list of .fastq sequence files to
+  - --files a text file containing a list of .fastq sequence files to
     count reads from.
 
 Optional flags:
 
-  - –prefix optional prefix for output file names
+  - -prefix optional prefix for output file names
   - –inDir option to specify directory containing sequence data
   - –outDir option to specify directory for output files
-  - –i option to choose input type: fq (fastq) or fastqgz (gzipped
+  - --i option to choose input type: fq (fastq) or fastqgz (gzipped
     fastq). This defaults to fq
   - –useFullPrimer option to use the full primer for counting reads
     rather than the trimmed primer
   - –alleleOrder option to specify order of alleles output in locusTable
     file. Options are original (matches primer-probe file order) or
     alphabetical (default)
-  - –printMatched option to output matched reads for each individual
-  - –printDiscarded option to output discarded reads for each individual
+  - -printMatched option to output matched reads for each individual
+  - -printDiscarded option to output discarded reads for each individual
 
 AmpliconReadCounter.pl can be run on the command line or called from R
 
-#### Setting up directories and running AmpliconReadCounterl.pl
+#### Setting up directories and running AmpliconReadCounter.pl
 
-create a folder with the sampleFile.txt file containing names of all the
+create a folder with the sampleFiles.txt file containing names of all the
 samples you’d like to genotype
 
 You can run AmpliconReadCounter.pl from the command line using the
 following example: perl AmpliconReadCounter.pl -p primerProbeFile.txt
-–files sampleList.txt
+--files sampleFiles.txt
 
 If you prefer to run this through R then you can use the following
 example:
 
 ``` r
 system2("perl",
-        args="AmpliconReadCounter.pl -p primerProbeFile.txt --files sampleFiles.txt --inDir samples")
+        args=shQuote(c("AmpliconReadCounter.pl", "-p", "primerProbeFile.txt",
+                       "--files", "sampleFiles.txt", "--inDir", "samples")))
 ```
 
 AmpliconReadCounter.pl outputs a LocusTable file and an AlleleReads file
@@ -101,7 +128,7 @@ source("GTscore.R")
 
 #load locus table and allele reads file
 singleSNP_locusTable<-read.delim("LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
-singleSNP_alleleReads<-read.delim("AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE)
+singleSNP_alleleReads<-read.delim("AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
 
 head(singleSNP_locusTable)
 ```
@@ -157,8 +184,7 @@ write.table(singleSNP_alleleReads_adjusted,"singleSNP_alleleReads_adjusted.txt",
 
 Genotyping is accomplished using the polyGen function. The genotyping
 algorithm is described in McKinney et al. 2018 and is a maximum
-likelihood algorithm capable of genotyping any number of alleles and
-ploidy per locus. This allows genoyping of single SNPs as well as
+likelihood algorithm supports multiple alleles and ploidy levels per locus. This allows genoyping of single SNPs as well as
 microhaplotypes, and loci with elevated ploidy.
 
 Two arguments are required for polyGen, the locusTable and alleleReads
@@ -214,7 +240,7 @@ head(GTscore_individualSummary)
 summarize single SNP results for samples
 
 ``` r
-singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,singleSNP_alleleReads)
+singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,singleSNP_alleleReads,singleSNP_locusTable)
 head(singleSNP_sampleSummary)
 ```
 

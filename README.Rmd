@@ -146,7 +146,7 @@ write.table(singleSNP_alleleReads_adjusted,"singleSNP_alleleReads_adjusted.txt",
 
 ## Genotyping
 
-Genotyping is accomplished using the polyGen function.  The genotyping algorithm is described in McKinney et al. 2018 and uses maximum likelihood to call single SNPs and microhaplotypes across multiple ploidy levels.
+The polyGen function uses maximum likelihood to call single SNPs and microhaplotypes across multiple ploidy levels. McKinney et al. (2018) describe the genotyping algorithm.
 
 Two arguments are required for polyGen, the locusTable and alleleReads files output by AmpliconReadCounter.
 

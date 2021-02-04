@@ -173,6 +173,20 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1:], [["L1_1", "1,0"]])
 
+    def test_alternate_primers_keep_their_own_probe_sets(self):
+        panel = (
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAAT\n"
+            "L1\t2\t1\tA\tC\tTCTCTC\tTCTCTG\tGGTTG\n"
+        )
+        self.write(
+            "s.fq",
+            fastq("AAAATGCCCCCC") + fastq("GGTTGTCTCTG") + fastq("AAAATTCTCTG"),
+        )
+        result = self.count(panel, "s.fq\n", "--useFullPrimer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1:], [["L1_1", "1,1"]])
+        self.assertEqual(self.table("GTscore_locusSummary.txt")[1], ["L1", "3", "2", "0.67", "0"])
+
     def test_number_of_reads_is_conserved_when_probe_matches_cross_locus(self):
         locus1 = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
         locus2 = "L2\t2\t1\tG\tT\tCCCCCC\tCCCCCT\tAAAA\n"

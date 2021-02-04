@@ -57,12 +57,11 @@ sub load_panel {
         ($primer, $p1, $p2) = map { uc $_ } ($primer, $p1, $p2);
         my $locus = $locus_for{$id};
         if (!$locus) {
-            $locus = { id => $id, ploidy => 0 + $ploidy, primer => $primer, snps => [] };
+            $locus = { id => $id, ploidy => 0 + $ploidy, assays => {}, snps => [] };
             $locus_for{$id} = $locus;
             push @loci, $locus;
         }
-        die "Conflicting ploidy or primer for $id in $where\n"
-            if $locus->{ploidy} != $ploidy || $locus->{primer} ne $primer;
+        die "Conflicting ploidy for $id in $where\n" if $locus->{ploidy} != $ploidy;
         my $snp_id = "${id}_$pos";
         my @alleles = $allele_order eq 'alphabetical' ? sort($a, $b) : ($a, $b);
         my %factor;
@@ -71,7 +70,6 @@ sub load_panel {
         if (!$snp) {
             $snp = {
                 id => $snp_id, pos => 0 + $pos, alleles => \@alleles,
-                probes => [], probe_seen => {},
             };
             $snp->{correction} = [@factor{@alleles}] if $has_correction;
             $snp_at{$id}{0 + $pos} = $snp;
@@ -88,10 +86,10 @@ sub load_panel {
                        $previous_factors[1] != $factor{$previous[1]};
             }
         }
+        my $assay = $locus->{assays}{$primer}{$snp->{id}} //= { snp => $snp, probes => {} };
         for my $entry ([$a, $p1], [$b, $p2]) {
             my ($allele, $probe) = @$entry;
-            next if $snp->{probe_seen}{$allele}{$probe}++;
-            push @{$snp->{probes}}, [$allele, $patterns{$probe} //= compile_probe($probe, $where)];
+            $assay->{probes}{$allele}{$probe} = $patterns{$probe} //= compile_probe($probe, $where);
         }
         $min_primer_length = length($primer)
             if !defined($min_primer_length) || length($primer) < $min_primer_length;
@@ -99,14 +97,42 @@ sub load_panel {
     close $fh or die "Cannot close $file: $!\n";
     die "No loci in $file\n" unless @loci;
 
-    my (%by_primer, %lengths);
+    my (%groups, %lengths);
     for my $locus (@loci) {
-        my $primer = $locus->{primer};
-        $primer = substr($primer, 0, $min_primer_length) unless $full_primer;
-        push @{$by_primer{$primer}}, $locus;
-        $lengths{length($primer)} = 1;
+        for my $primer (keys %{$locus->{assays}}) {
+            my $prefix = $full_primer ? $primer : substr($primer, 0, $min_primer_length);
+            my $candidate = $groups{$prefix}{$locus->{id}} //= { locus => $locus, snps => {} };
+            for my $assay (values %{$locus->{assays}{$primer}}) {
+                my $site = $candidate->{snps}{$assay->{snp}{id}} //= { snp => $assay->{snp}, probes => {} };
+                for my $allele (keys %{$assay->{probes}}) {
+                    my $probes = $assay->{probes}{$allele};
+                    @{$site->{probes}{$allele}}{keys %$probes} = values %$probes;
+                }
+            }
+            $lengths{length($prefix)} = 1;
+        }
+        delete $locus->{assays};
         @{$locus->{snps}} = sort { $a->{pos} <=> $b->{pos} } @{$locus->{snps}};
         $_->{ploidy} = $locus->{ploidy} for @{$locus->{snps}};
+    }
+    my %by_primer;
+    for my $prefix (keys %groups) {
+        my $loci = $groups{$prefix};
+        my @candidates;
+        for my $id (sort keys %$loci) {
+            my $candidate = $loci->{$id};
+            my @sites = sort { $a->{snp}{pos} <=> $b->{snp}{pos} } values %{$candidate->{snps}};
+            for my $site (@sites) {
+                my $probes = $site->{probes};
+                $site->{probes} = [map {
+                    my $allele = $_;
+                    map { [$allele, $probes->{$allele}{$_}] } sort keys %{$probes->{$allele}};
+                } sort keys %$probes];
+            }
+            $candidate->{snps} = \@sites;
+            push @candidates, $candidate;
+        }
+        $by_primer{$prefix} = \@candidates;
     }
     return {
         loci => \@loci, snps => \@snps, correction => $has_correction,
@@ -132,7 +158,7 @@ sub primer_loci {
     my ($panel, $sequence) = @_;
     $sequence = uc $sequence;
     my %seen;
-    return grep { !$seen{$_->{id}}++ } map {
+    return grep { !$seen{$_->{id}}++ } map { $_->{locus} } map {
         @{$panel->{by_primer}{substr($sequence, 0, $_)} // []}
     } grep { $_ <= length($sequence) } @{$panel->{lengths}};
 }
@@ -147,18 +173,19 @@ sub classify_read {
         next unless $loci;
         $primer_candidates //= $loci;
         my @supported;
-        for my $locus (@$loci) {
+        for my $candidate (@$loci) {
+            my $locus = $candidate->{locus};
             my @matches;
             my $conflict = 0;
-            for my $snp (@{$locus->{snps}}) {
+            for my $site (@{$candidate->{snps}}) {
                 my %matched;
-                for my $probe (@{$snp->{probes}}) {
+                for my $probe (@{$site->{probes}}) {
                     my ($allele, $pattern) = @$probe;
                     $matched{$allele} = 1 if !$matched{$allele} && $sequence =~ $pattern;
                 }
                 my @alleles = keys %matched;
                 $conflict = 1 if @alleles > 1;
-                push @matches, [$snp->{id}, $alleles[0]] if @alleles == 1;
+                push @matches, [$site->{snp}{id}, $alleles[0]] if @alleles == 1;
             }
             if ($conflict || @matches) {
                 push @supported, { locus => $locus, matches => \@matches, conflict => $conflict };
@@ -173,7 +200,7 @@ sub classify_read {
                 @{$hit->{matches}} == @{$hit->{locus}{snps}});
     }
     return ('off_target', []) unless $primer_candidates;
-    return ('primer_only', [map { $_->{id} } @$primer_candidates]);
+    return ('primer_only', [map { $_->{locus}{id} } @$primer_candidates]);
 }
 
 1;

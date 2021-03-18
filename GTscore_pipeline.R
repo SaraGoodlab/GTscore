@@ -172,6 +172,11 @@ gt_pipeline <- function(args, script_dir) {
                R = R.version.string, Perl = perl_version, ggplot2 = as.character(packageVersion("ggplot2")))
   gt_pipeline_tsv(data.frame(field = names(details), value = unname(details)), file.path(stage, "run.tsv"))
   gt_pipeline_tsv(data.frame(path = paths, md5 = unname(checksums)), file.path(stage, "inputs.tsv"))
+  timezone <- Sys.getenv("TZ", unset = NA_character_)
+  if (is.na(timezone) || !nzchar(timezone)) {
+    Sys.setenv(TZ = "UTC")
+    on.exit(if (is.na(timezone)) Sys.unsetenv("TZ") else Sys.setenv(TZ = timezone), add = TRUE)
+  }
   writeLines(capture.output(sessionInfo()), file.path(stage, "session-info.txt"))
   if (file.exists(out) || !file.rename(stage, out)) stop("Cannot publish run directory ", out, call. = FALSE)
   message("Completed GTscore run in ", out)

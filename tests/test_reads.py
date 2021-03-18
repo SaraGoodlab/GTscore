@@ -235,8 +235,10 @@ class ReadTests(unittest.TestCase):
             "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
             "--duplicates", "--plots",
         ]
-        result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
+        result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True,
+                                env={**os.environ, "TZ": ""})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("timedatectl", result.stderr)
         self.assertEqual(
             (run_dir / "polyGenResults_singleSNPs.txt").read_text(),
             "\tS-a.1\t002\nL1_1\tA,A\tC,C\n",

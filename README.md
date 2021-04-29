@@ -579,16 +579,16 @@ plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults
 
 This is an example of a sample with no signs of contamination
 
-<img src="scatterPlots_sample/KAROL05_0028_scatter.jpg" width="50%" />
+<img src="docs/figures/KAROL05_0028_scatter.jpg" width="50%" />
 
 This is an example of a potentially moderately contaminated sample
 
-<img src="scatterPlots_sample/KGEOR05_0066_scatter.jpg" width="50%" />
+<img src="docs/figures/KGEOR05_0066_scatter.jpg" width="50%" />
 
 This is an example of a one of the contaminated samples that we created
 by combining reads from two individuals
 
-<img src="scatterPlots_sample/KAROL05_0009_KAROL05_0010_scatter.jpg" width="50%" />
+<img src="docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg" width="50%" />
 
 #### Identify poor quality loci to remove
 
@@ -650,15 +650,15 @@ Look at scatterplots for loci with high contamination score
 
 Example of a paralog
 
-<img src="scatterPlots_loci/RAD3524_86_scatter.jpg" width="50%" />
+<img src="docs/figures/RAD3524_86_scatter.jpg" width="50%" />
 
 Example of a locus with with likely off-target sequence
 
-<img src="scatterPlots_loci/RAD20110_50_scatter.jpg" width="50%" />
+<img src="docs/figures/RAD20110_50_scatter.jpg" width="50%" />
 
 Example of a locus that has high contamination score but may be fine
 
-<img src="scatterPlots_loci/Ots_crRAD24807-74_1_scatter.jpg" width="50%" />
+<img src="docs/figures/Ots_crRAD24807-74_1_scatter.jpg" width="50%" />
 
 ## Export Files
 

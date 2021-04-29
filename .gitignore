@@ -3,3 +3,7 @@
 /.Rhistory
 /Rplots.pdf
 __pycache__/
+/scatterPlots/
+/scatterPlots_loci/
+/scatterPlots_sample/
+/ratioPlots/

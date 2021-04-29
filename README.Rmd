@@ -403,7 +403,7 @@ contaminatedSamples2
 
 Plot genotype scatterplots for each sample
 
-```{r}
+```{r sample-scatterplots, eval=FALSE}
 #Scatter Plots can show evidence of contamination or elevated ploidy
 plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_sample")
 #look at plots for samples, particularly for putatively contaminated samples identified by high heterozygosity
@@ -416,19 +416,19 @@ library(knitr)
 This is an example of a sample with no signs of contamination
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_sample/KAROL05_0028_scatter.jpg")
+include_graphics("docs/figures/KAROL05_0028_scatter.jpg")
 ```
 
 This is an example of a potentially moderately contaminated sample
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_sample/KGEOR05_0066_scatter.jpg")
+include_graphics("docs/figures/KGEOR05_0066_scatter.jpg")
 ```
 
 This is an example of a one of the contaminated samples that we created by combining reads from two individuals
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_sample/KAROL05_0009_KAROL05_0010_scatter.jpg")
+include_graphics("docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg")
 ```
 
 
@@ -446,7 +446,7 @@ Scatter Plots can show evidence of systemic issues in read counting (off-target 
 Plot genotype scatterplots per locus
 
 
-```{r}
+```{r locus-scatterplots, eval=FALSE}
 plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_loci")
 ```
 
@@ -482,20 +482,20 @@ Look at scatterplots for loci with high contamination score
 Example of a paralog
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_loci/RAD3524_86_scatter.jpg")
+include_graphics("docs/figures/RAD3524_86_scatter.jpg")
 ```
 
 Example of a locus with with likely off-target sequence
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_loci/RAD20110_50_scatter.jpg")
+include_graphics("docs/figures/RAD20110_50_scatter.jpg")
 ```
 
 
 Example of a locus that has high contamination score but may be fine
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("scatterPlots_loci/Ots_crRAD24807-74_1_scatter.jpg")
+include_graphics("docs/figures/Ots_crRAD24807-74_1_scatter.jpg")
 ```
 
 

@@ -1,3 +1,0 @@
-"0","#plot histogram of contamination score"
-"0","ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=conScore),binwidth=0.02)+geom_vline(xintercept=0.3,lty=""dashed"")"
-"0",""

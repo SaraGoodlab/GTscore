@@ -16,7 +16,18 @@ Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packa
 
 Multiple-sequence alignment uses the Bioconductor packages Biostrings and msa. Use the Bioconductor release for your R version. The CI configuration uses release 3.18 with R 4.3.3. Workbook generation also requires the Perl module Excel::Writer::XLSX. On Debian and Ubuntu it is available as `libexcel-writer-xlsx-perl`. Pass `xlsx = FALSE` to `alignMatchedSeqs()` to produce FASTA and TSV output without the workbook. [Bioconductor msa](https://bioconductor.org/packages/msa/)
 
-Rendering the historical README example also requires rmarkdown, knitr, dplyr, and Pandoc. The example reads committed, precomputed Chinook tables and has a disabled read-counting chunk. See the README for the study accession and the three pooled sample pairs.
+## Build the README
+
+The documentation build uses Pandoc 3.1.3 and the R packages pinned in [docs/renv.lock](docs/renv.lock). Restore that lockfile into a separate library and render from a checkout with the bundled tables and example figures.
+
+```bash
+mkdir -p .deps/docs
+export R_LIBS_USER="$PWD/.deps/docs"
+Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(lockfile="docs/renv.lock", library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
+Rscript --vanilla scripts/render-readme.R docs-build
+```
+
+The renderer stages the inputs in a temporary directory and publishes a new `docs-build` directory containing the README, its figures and the linked guides. It reads the bundled SNP locus and count tables, the sample read summary and six archived scatterplots. It recomputes genotype calls, QC, duplicate comparisons, summary figures and export examples. Example output tables stay in the temporary workspace. To refresh the checked-in README, copy back the generated `README.md` and its `tools/` figures. GitHub Actions builds the README in a fresh checkout and uploads the rendered documentation.
 
 ## Tests
 

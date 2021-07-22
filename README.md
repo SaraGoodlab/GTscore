@@ -8,31 +8,79 @@ Garrett McKinney
 
 ## Run GTscore
 
-Install the [core dependencies](DEPENDENCIES.md), then run the command-line workflow with a primer/probe panel and sample manifest. The results directory must be new.
+Install the [core dependencies](DEPENDENCIES.md), then run the
+command-line workflow with a primer/probe panel and sample manifest. The
+results directory must be new.
 
-```bash
+``` bash
 Rscript /path/to/GTscore/GTscore_pipeline.R \
   --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
   --out-dir results --mode both --genepop
 ```
 
-The sample manifest can contain one FASTQ path per line or two tab-separated columns named `Sample` and `Path`. Use the two-column form to set sample IDs explicitly. Relative FASTQ paths resolve against `--in-dir` when supplied, or the working directory otherwise. The workflow auto-detects gzip by filename and reads all members of concatenated gzip files.
+The sample manifest can contain one FASTQ path per line or two
+tab-separated columns named `Sample` and `Path`. Use the two-column form
+to set sample IDs explicitly. Relative FASTQ paths resolve against
+`--in-dir` when supplied, or the working directory otherwise. The
+workflow auto-detects gzip by filename and reads all members of
+concatenated gzip files.
 
-To start from a pair of existing count tables, pass `--locus-table` and `--allele-reads`, and select either `--mode singleSNPs` or `--mode haplotypes`. Call settings are available as `--p-thresh` and `--epsilon`. Add `--correct-reads` for SNP tables with correction factors, `--rubias --metadata FILE` for Rubias export, or `--duplicates` for duplicate comparisons. Rubias sample metadata uses `sample_type`, `repunit`, `collection`, and `indiv` columns. Run `Rscript GTscore_pipeline.R --help` for all options.
+To start from a pair of existing count tables, pass `--locus-table` and
+`--allele-reads`, and select either `--mode singleSNPs` or
+`--mode haplotypes`. Call settings are available as `--p-thresh` and
+`--epsilon`. Add `--correct-reads` for SNP tables with correction
+factors, `--rubias --metadata FILE` for Rubias export, or `--duplicates`
+for duplicate comparisons. Rubias sample metadata uses `sample_type`,
+`repunit`, `collection`, and `indiv` columns. Run
+`Rscript GTscore_pipeline.R --help` for all options.
 
-Each completed run includes `run.tsv`, `inputs.tsv`, and `session-info.txt` with settings, input checksums and software versions. The commands below describe the original Chinook example and illustrate how to call the functions individually.
+Each completed run includes `run.tsv`, `inputs.tsv`, and
+`session-info.txt` with settings, input checksums and software versions.
+The commands below describe the original Chinook example and illustrate
+how to call the functions individually.
 
 ### Read assignment and QC
 
-Reads that support both alleles at a SNP or have probe support at multiple candidate loci contribute to the ambiguous read tally. They contribute zero allele counts. A haplotype requires one allele at every SNP position. With a shared primer prefix, a unique probe match identifies the locus for its summary. A read with primer support alone is counted in a locus summary when the primer identifies one locus.
+Reads that support both alleles at a SNP or have probe support at
+multiple candidate loci contribute to the ambiguous read tally. They
+contribute zero allele counts. A haplotype requires one allele at every
+SNP position. With a shared primer prefix, a unique probe match
+identifies the locus for its summary. A read with primer support alone
+is counted in a locus summary when the primer identifies one locus.
 
-`GTscore_individualSummary.txt` includes `Ambiguous Reads` and `Ambiguous Proportion`. The locus summary has an ambiguity tally for each candidate locus implicated in an ambiguous read. With `--printDiscarded`, the counter writes separate ambiguous and unmatched sequence files. Use a new output directory or prefix for direct Perl invocations to preserve existing files.
+`GTscore_individualSummary.txt` includes `Ambiguous Reads` and
+`Ambiguous Proportion`. The locus summary has an ambiguity tally for
+each candidate locus implicated in an ambiguous read. With
+`--printDiscarded`, the counter writes separate ambiguous and unmatched
+sequence files. Use a new output directory or prefix for direct Perl
+invocations to preserve existing files.
 
-`summarizeSamples()` retains the original per-assayed-locus `Heterozygosity` and adds `HeterozygosityCalled`. The balance score uses eligible diploid heterozygotes. Supply the locus table as the third argument to use the called alleles at multiallelic loci. The summaries include the number of calls and balance tests. A rate with a zero denominator is written as `NA`.
+`summarizeSamples()` retains the original per-assayed-locus
+`Heterozygosity` and adds `HeterozygosityCalled`. The balance score uses
+eligible diploid heterozygotes. Supply the locus table as the third
+argument to use the called alleles at multiallelic loci. The summaries
+include the number of calls and balance tests. A rate with a zero
+denominator is written as `NA`.
 
-For Genepop, the default export includes diploid loci. The legacy `exportParalogs=TRUE` flag can include haploid loci. Genepop supports those two ploidies. Rubias export uses diploid loci and matches sample metadata by unique `indiv`. [Genepop input format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html) · [Rubias input format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
+For Genepop, the default export includes diploid loci. The legacy
+`exportParalogs=TRUE` flag can include haploid loci. Genepop supports
+those two ploidies. Rubias export uses diploid loci and matches sample
+metadata by unique `indiv`. [Genepop input
+format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html)
+· [Rubias input
+format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
+
+The [Word manual](GTScoreDocumentation%20V1.3.docx) covers the
+individual commands and optional diagnostics.
 
 ## About the data
+
+The documentation build starts from the bundled SNP locus table, allele
+counts, and sample read summary. It recomputes genotype calls, QC,
+duplicate comparisons, summary plots and export examples. The six
+scatterplot illustrations are archived examples. The build skips the raw
+FASTQ stages and the commands that produce individual scatterplots.
+[Build instructions](DEPENDENCIES.md#build-the-readme)
 
 The raw sequence data used for this example is a subset of the data
 from: McKinney et al. 2020. Dense SNP panels resolve closely related
@@ -41,10 +89,10 @@ Sciences (77) 451-461. DOI: 10.1139/cjfas-2019-0067
 
 Sequence data can be downloaded from NCBI BioProject PRJNA561127
 
-I have also made three “contaminated” samples by combining sequence
-reads from the following individuals: KAROL05\_0009 and KAROL05\_0010,
-KAROL05\_0025 and KAROL05\_0026, and KAROL05\_0028 and KAROL05\_0029.
-These are used to demononstrate how to identify contaminated samples.
+I also made three “contaminated” samples by combining sequence reads
+from the following individuals: KAROL05_0009 and KAROL05_0010,
+KAROL05_0025 and KAROL05_0026, and KAROL05_0028 and KAROL05_0029. These
+samples demonstrate how to identify contamination.
 
 ## Count reads for amplicons
 
@@ -59,45 +107,42 @@ The program:
     doesn’t align, then it is excluded as an off-target sequence and
     reports by individual and by locus are given.
 
-<!-- end list -->
-
-  - Note: By default, all primers are trimmed to the length of the
-    shortest primer to increase speed. Optionally the full length primer
-    can be used for the primer but this may significantly increase run
-    timing depending on variation in primer lengths across loci.
+- Note: By default, all primers are trimmed to the length of the
+  shortest primer to increase speed. Optionally the full length primer
+  can be used for the primer but this may significantly increase run
+  timing depending on variation in primer lengths across loci.
 
 Input flags for this script are:
 
-  - -p a tab delimited file containing primer/probe information for each
-    locus
-  - --files a text file containing a list of .fastq sequence files to
-    count reads from.
+- -p a tab delimited file containing primer/probe information for each
+  locus
+- –files a one-column FASTQ list or a two-column sample manifest.
 
 Optional flags:
 
-  - -prefix optional prefix for output file names
-  - –inDir option to specify directory containing sequence data
-  - –outDir option to specify directory for output files
-  - --i option to choose input type: fq (fastq) or fastqgz (gzipped
-    fastq). This defaults to fq
-  - –useFullPrimer option to use the full primer for counting reads
-    rather than the trimmed primer
-  - –alleleOrder option to specify order of alleles output in locusTable
-    file. Options are original (matches primer-probe file order) or
-    alphabetical (default)
-  - -printMatched option to output matched reads for each individual
-  - -printDiscarded option to output discarded reads for each individual
+- –prefix optional prefix for output file names
+- –inDir option to specify directory containing sequence data
+- –outDir option to specify directory for output files
+- –i input type. Use `fq` (default), `fastqgz` for gzip, or `auto` to
+  detect compression by filename.
+- –useFullPrimer option to use the full primer for counting reads rather
+  than the trimmed primer
+- –alleleOrder option to specify order of alleles output in locusTable
+  file. Options are original (matches primer-probe file order) or
+  alphabetical (default)
+- –printMatched option to output matched reads for each individual
+- –printDiscarded option to output discarded reads for each individual
 
 AmpliconReadCounter.pl can be run on the command line or called from R
 
 #### Setting up directories and running AmpliconReadCounter.pl
 
-create a folder with the sampleFiles.txt file containing names of all the
-samples you’d like to genotype
+create a folder with the sampleFiles.txt file containing names of all
+the samples you’d like to genotype
 
 You can run AmpliconReadCounter.pl from the command line using the
 following example: perl AmpliconReadCounter.pl -p primerProbeFile.txt
---files sampleFiles.txt
+–files sampleFiles.txt
 
 If you prefer to run this through R then you can use the following
 example:
@@ -113,14 +158,12 @@ for single-SNP and haplotype data, plus two summary files.
 
 The default names for these files are:
 
-  - LocusTable\_singleSNPs.txt
-  - AlleleReads\_singleSNPs.txt
-  - LocusTable\_haplotypes.txt
-  - AlleleReads\_haplotypes.txt
-  - GTscore\_individualSummary.txt
-  - GTscore\_locusSummary.txt
-
-<!-- end list -->
+- LocusTable_singleSNPs.txt
+- AlleleReads_singleSNPs.txt
+- LocusTable_haplotypes.txt
+- AlleleReads_haplotypes.txt
+- GTscore_individualSummary.txt
+- GTscore_locusSummary.txt
 
 ``` r
 #load GTscore
@@ -152,6 +195,13 @@ singleSNP_alleleReads[1:5,1:5]
     ## Ots_102213-210_1        0,15         4,7        0,12         0,9         0,9
     ## Ots_102414-395_1        16,0        0,10         9,6         3,3        0,16
 
+The code examples write their output tables to a separate directory.
+
+``` r
+example_output_dir <- "doc-example-output"
+dir.create(example_output_dir, showWarnings = FALSE)
+```
+
 ## Adjusting Read Counts
 
 This step is optional, but if run it does require that read correction
@@ -177,23 +227,23 @@ adjustment.
 singleSNP_alleleReads_adjusted<-correctReads(singleSNP_locusTable,singleSNP_alleleReads)
 
 #write to file
-write.table(singleSNP_alleleReads_adjusted,"singleSNP_alleleReads_adjusted.txt",quote=FALSE,sep="\t")
+write.table(singleSNP_alleleReads_adjusted, file.path(example_output_dir, "singleSNP_alleleReads_adjusted.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
 ```
 
 ## Genotyping
 
-The polyGen function uses maximum likelihood to call single SNPs and microhaplotypes across multiple ploidy levels. McKinney et al. (2018) describe the genotyping algorithm.
+The polyGen function uses maximum likelihood to call single SNPs and
+microhaplotypes across multiple ploidy levels. McKinney et al. (2018)
+describe the genotyping algorithm.
 
 Two arguments are required for polyGen, the locusTable and alleleReads
 files output by AmpliconReadCounter.
 
 Optional arguments for polyGen are:
 
-  - p\_thresh - threshold p-value for likelihood ratio test (default
-    0.05)
-  - epsilon - error rate for genotyping model (default 0.01)
-
-<!-- end list -->
+- p_thresh - threshold p-value for likelihood ratio test (default 0.05)
+- epsilon - error rate for genotyping model (default 0.01)
 
 ``` r
 #generate singleSNP genotypes using the polyGen algorithm
@@ -211,7 +261,7 @@ polyGenResults_singleSNP[1:5,1:5]
 
 ## Sample Summaries
 
-load sample summary from AmpliconReadCounter
+Load the bundled sample read summary.
 
 ``` r
 GTscore_individualSummary<-read.delim("GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
@@ -241,13 +291,20 @@ singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,singleSNP_all
 head(singleSNP_sampleSummary)
 ```
 
-    ##                      sample GenotypeRate Heterozygosity  conScore
-    ## 1              KAROL05_0009    0.9826938      0.1963883 0.1762452
-    ## 2 KAROL05_0009_KAROL05_0010    0.9947329      0.3754703 0.7374749
-    ## 3              KAROL05_0010    0.9954853      0.2249812 0.1438127
-    ## 4              KAROL05_0025    0.9924755      0.2129421 0.1236749
-    ## 5 KAROL05_0025_KAROL05_0026    0.9939804      0.3739654 0.6881288
-    ## 6              KAROL05_0026    0.9857035      0.1723100 0.1528384
+    ##                        sample GenotypeRate Heterozygosity   conScore
+    ## 97               KAROL05_0009    0.9826938      0.1963883 0.10169492
+    ## 273 KAROL05_0009_KAROL05_0010    0.9947329      0.3754703 0.72510823
+    ## 98               KAROL05_0010    0.9954853      0.2249812 0.08856089
+    ## 99               KAROL05_0025    0.9924755      0.2129421 0.06719368
+    ## 274 KAROL05_0025_KAROL05_0026    0.9939804      0.3739654 0.66444444
+    ## 100              KAROL05_0026    0.9857035      0.1723100 0.08780488
+    ##     HeterozygosityCalled Called BalanceEligible
+    ## 97             0.1998469   1306             236
+    ## 273            0.3774584   1322             462
+    ## 98             0.2260015   1323             271
+    ## 99             0.2145565   1319             253
+    ## 274            0.3762301   1321             450
+    ## 100            0.1748092   1310             205
 
 combine AmpliconReadCounter individual summary data with GTscore sample
 summary
@@ -345,24 +402,25 @@ singleSNP_summary<-summarizeGTscore(singleSNP_alleleReads, singleSNP_locusTable,
 head(singleSNP_summary)
 ```
 
-    ##           Locus_ID AvgReadDepth GenotypeRate      minAF     majAF alleles
-    ## 1 Ots_100884-287_1    40.470803    0.9927273 0.12454212 0.8754579     C,T
-    ## 2 Ots_101119-381_1    18.021978    0.9745455 0.00000000 1.0000000     C,T
-    ## 3 Ots_101554-407_1    48.861818    1.0000000 0.08909091 0.9109091     C,G
-    ## 4 Ots_101704-143_1    34.617647    0.9890909 0.03308824 0.9669118     G,T
-    ## 5  Ots_101770-82_1    30.385455    1.0000000 0.00000000 1.0000000     G,T
-    ## 6 Ots_102213-210_1     9.360294    0.9345455 0.01556420 0.9844358     A,G
-    ##    allFreqs   conScore
-    ## 1 0.12,0.88 0.04687500
-    ## 2       1,0        NaN
-    ## 3 0.09,0.91 0.00000000
-    ## 4 0.97,0.03 0.08333333
-    ## 5       1,0        NaN
-    ## 6 0.02,0.98 0.25000000
+    ##              Locus_ID AvgReadDepth GenotypeRate      minAF     majAF alleles
+    ## 1    Ots_100884-287_1    40.470803    0.9927273 0.12454212 0.8754579     C,T
+    ## 1060 Ots_101119-381_1    18.021978    0.9745455 0.00000000 1.0000000     C,T
+    ## 2    Ots_101554-407_1    48.861818    1.0000000 0.08909091 0.9109091     C,G
+    ## 3    Ots_101704-143_1    34.617647    0.9890909 0.03308824 0.9669118     G,T
+    ## 1061  Ots_101770-82_1    30.385455    1.0000000 0.00000000 1.0000000     G,T
+    ## 4    Ots_102213-210_1     9.360294    0.9345455 0.01556420 0.9844358     A,G
+    ##       allFreqs   conScore Called BalanceEligible
+    ## 1    0.12,0.88 0.04687500    273              64
+    ## 1060       1,0         NA    268               0
+    ## 2    0.09,0.91 0.00000000    275              45
+    ## 3    0.97,0.03 0.08333333    272              12
+    ## 1061       1,0         NA    275               0
+    ## 4    0.02,0.98 0.25000000    257               8
 
 ``` r
 #write results
-write.table(singleSNP_summary,"singleSNP_summary.txt",quote=FALSE,sep="\t",row.names=FALSE)
+write.table(singleSNP_summary, file.path(example_output_dir, "singleSNP_summary.txt"),
+            quote=FALSE, sep="\t", row.names=FALSE)
 ```
 
 Generate plots for single SNP results
@@ -424,29 +482,13 @@ ggplot()+geom_histogram(data=singleSNP_summary,aes(x=majAF),binwidth=0.01)+
 The IDduplicateSamples function does all pairwise comparisons of samples
 and outputs two metrics:
 
-  - proportionCommon - The proportion of loci that had genotypes for
-    both samples in a pair
-  - proportionMatch - The proportion of loci that have identical
-    genotypes in the sample pair
-
-<!-- end list -->
+- proportionCommon - The proportion of loci that had genotypes for both
+  samples in a pair
+- proportionMatch - The proportion of loci that have identical genotypes
+  in the sample pair
 
 ``` r
-#convert missing genotypes "0" to NA
-polyGenResults_singleSNP_NA<-polyGenResults_singleSNP
-polyGenResults_singleSNP_NA[polyGenResults_singleSNP_NA=="0"]<-NA
-
-#compare all samples, for each comparison get proportion of loci that have genotypes
-#in both samples (proportionCommon) and proportion of shared loci that have identical
-#genotypes (proportionMatch).
-#Samples with a high proportionCommon and high proportionMatch are likely duplicates
-polyGenResults_dupTest<-IDduplicateSamples(polyGenResults_singleSNP_NA)
-
-write.table(polyGenResults_dupTest,"polyGenResults_dupTest.txt",quote=FALSE,sep="\t",row.names=FALSE)
-```
-
-``` r
-polyGenResults_dupTest<-read.delim("polyGenResults_dupTest.txt",stringsAsFactors=FALSE)
+polyGenResults_dupTest <- IDduplicateSamples(polyGenResults_singleSNP)
 head(polyGenResults_dupTest)
 ```
 
@@ -465,15 +507,13 @@ head(polyGenResults_dupTest)
     ## 5        0.9751693      1329
     ## 6        0.9759217      1329
 
-polyGenResults\_dupTest
-
 Plot results of IDduplicateSamples
 
 I generally set thresholds of proportionMatch \> 0.8 and
 proportionCommon \> 0.75 to identify duplicate sample pairs. The
 appropriate thresholds will depend on the marker set being used and the
 relatedness among samples. In this plot, it is possible that individuals
-at the lower range of identical genotypes (\~0.85) are relatives rather
+at the lower range of identical genotypes (~0.85) are relatives rather
 than duplicated samples.
 
 ``` r
@@ -534,7 +574,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=GenotypeRate,y=Heterozy
   geom_hline(yintercept=0.30, lty="dashed")
 ```
 
-![](tools/identify%20contaminated%20samples%20\(heterozygosity\)-1.png)<!-- -->
+![](tools/identify%20contaminated%20samples%20(heterozygosity)-1.png)<!-- -->
 
 Set heterozygosity treshold to identify likely contaminated sample
 
@@ -556,7 +596,7 @@ known to be contaminated.
 ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=conScore),binwidth=0.02)+geom_vline(xintercept=0.3,lty="dashed")
 ```
 
-![](tools/unnamed-chunk-9-1.png)<!-- -->
+![](tools/sample-contamination-score-1.png)<!-- -->
 
 Set contamination score treshold to identify contaminated samples
 
@@ -569,7 +609,8 @@ contaminatedSamples2
     ## [1] "KAROL05_0009_KAROL05_0010" "KAROL05_0025_KAROL05_0026"
     ## [3] "KAROL05_0028_KAROL05_0029"
 
-Plot genotype scatterplots for each sample
+Plot genotype scatterplots for each sample. Run this optional command to
+generate a full set. The three figures below are archived examples.
 
 ``` r
 #Scatter Plots can show evidence of contamination or elevated ploidy
@@ -579,16 +620,16 @@ plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults
 
 This is an example of a sample with no signs of contamination
 
-<img src="docs/figures/KAROL05_0028_scatter.jpg" width="50%" />
+<img src="docs/figures/KAROL05_0028_scatter.jpg" alt="" width="50%" />
 
 This is an example of a potentially moderately contaminated sample
 
-<img src="docs/figures/KGEOR05_0066_scatter.jpg" width="50%" />
+<img src="docs/figures/KGEOR05_0066_scatter.jpg" alt="" width="50%" />
 
 This is an example of a one of the contaminated samples that we created
 by combining reads from two individuals
 
-<img src="docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg" width="50%" />
+<img src="docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg" alt="" width="50%" />
 
 #### Identify poor quality loci to remove
 
@@ -604,7 +645,8 @@ poorQualitySNPs
 Scatter Plots can show evidence of systemic issues in read counting
 (off-target reads, biases) or elevated ploidy
 
-Plot genotype scatterplots per locus
+Plot genotype scatterplots per locus. Run this optional command to
+generate a full set.
 
 ``` r
 plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_loci")
@@ -622,7 +664,7 @@ performance..
 singleSNP_summary %>% ggplot(data=.) + geom_histogram(aes(x=conScore),binwidth=0.01)+geom_vline(xintercept=0.3)
 ```
 
-![](tools/unnamed-chunk-18-1.png)<!-- -->
+![](tools/locus-contamination-score-1.png)<!-- -->
 
 Plot contamination score vs minor allele frequency. Loci with both a
 high contamination score and high minor allele frequency are likely to
@@ -632,33 +674,31 @@ be problematic.
 singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
 ```
 
-![](tools/unnamed-chunk-19-1.png)<!-- -->
+![](tools/locus-contamination-maf-1.png)<!-- -->
 
 <!-- Get list of loci with high contamination score -->
-
 <!-- ```{r} -->
-
 <!-- singleSNP_summary %>% filter(conScore>0.3) -->
-
 <!-- ``` -->
 
 ``` r
-write.table(polyGenResults_singleSNP,"polyGenResults_singleSNP.txt",quote=FALSE,sep="\t")
+write.table(polyGenResults_singleSNP, file.path(example_output_dir, "polyGenResults_singleSNP.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
 ```
 
 Look at scatterplots for loci with high contamination score
 
 Example of a paralog
 
-<img src="docs/figures/RAD3524_86_scatter.jpg" width="50%" />
+<img src="docs/figures/RAD3524_86_scatter.jpg" alt="" width="50%" />
 
 Example of a locus with with likely off-target sequence
 
-<img src="docs/figures/RAD20110_50_scatter.jpg" width="50%" />
+<img src="docs/figures/RAD20110_50_scatter.jpg" alt="" width="50%" />
 
 Example of a locus that has high contamination score but may be fine
 
-<img src="docs/figures/Ots_crRAD24807-74_1_scatter.jpg" width="50%" />
+<img src="docs/figures/Ots_crRAD24807-74_1_scatter.jpg" alt="" width="50%" />
 
 ## Export Files
 
@@ -676,7 +716,7 @@ export genepop format with no filtering
 
 ``` r
 #example with no filtering
-exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename="polyGenResults_singleSNP_genepop.txt")
+exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop.txt"))
 ```
 
 export genepop format with poor quality loci and contaminated sample
@@ -686,7 +726,7 @@ removed
 #example with poor quality loci and contaminated sample removed
 exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,
               locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
-              filename="polyGenResults_singleSNP_genepop_filtered.txt")
+              filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop_filtered.txt"))
 ```
 
 #### Rubias format
@@ -696,7 +736,7 @@ that specifies the sample type, mixture if a mixture sample, reference
 if a baseline sample, the reporting group, the sample collection, and
 individual name.
 
-Sample metadata columns should have the following names: sample\_type,
+Sample metadata columns should have the following names: sample_type,
 repunit, collection, indiv
 
 metadata can be created here or loaded from file
@@ -719,7 +759,7 @@ head(sampleMetaData)
 export Rubias format with no filtering
 
 ``` r
-exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename="polyGenResults_singleSNP_rubias.txt")
+exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias.txt"))
 ```
 
 export Rubias format with poor quality loci and contaminated sample
@@ -728,5 +768,5 @@ removed
 ``` r
 exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,
              locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
-             filename="polyGenResults_singleSNP_rubias_filtered.txt")
+             filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias_filtered.txt"))
 ```

@@ -8,7 +8,7 @@ output: github_document
 <!-- README.md is generated from README.Rmd. Please edit that file -->
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE,fig.path = "tools/")
+knitr::opts_chunk$set(echo = TRUE, fig.path = "tools/", error = FALSE)
 ```
 
 ```{r load packages, include=FALSE}
@@ -42,7 +42,11 @@ Reads that support both alleles at a SNP or have probe support at multiple candi
 
 For Genepop, the default export includes diploid loci. The legacy `exportParalogs=TRUE` flag can include haploid loci. Genepop supports those two ploidies. Rubias export uses diploid loci and matches sample metadata by unique `indiv`. [Genepop input format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html) · [Rubias input format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
 
+The [Word manual](GTScoreDocumentation%20V1.3.docx) covers the individual commands and optional diagnostics.
+
 ## About the data
+
+The documentation build starts from the bundled SNP locus table, allele counts, and sample read summary. It recomputes genotype calls, QC, duplicate comparisons, summary plots and export examples. The six scatterplot illustrations are archived examples. The build skips the raw FASTQ stages and the commands that produce individual scatterplots. [Build instructions](DEPENDENCIES.md#build-the-readme)
 
 The raw sequence data used for this example is a subset of the data from:
       McKinney et al. 2020. Dense SNP panels resolve closely related Chinook salmon populations. 
@@ -50,7 +54,7 @@ The raw sequence data used for this example is a subset of the data from:
 
 Sequence data can be downloaded from NCBI BioProject PRJNA561127
 
-I have also made three "contaminated" samples by combining sequence reads from the following individuals: KAROL05_0009 and KAROL05_0010, KAROL05_0025 and KAROL05_0026, and KAROL05_0028 and KAROL05_0029.  These are used to demononstrate how to identify contaminated samples.
+I also made three "contaminated" samples by combining sequence reads from the following individuals: KAROL05_0009 and KAROL05_0010, KAROL05_0025 and KAROL05_0026, and KAROL05_0028 and KAROL05_0029. These samples demonstrate how to identify contamination.
 
 
 ## Count reads for amplicons
@@ -68,14 +72,14 @@ The program:
 Input flags for this script are:
 
 * -p       a tab delimited file containing primer/probe information for each locus
-* --files  a text file containing a list of .fastq sequence files to count reads from. 
+* --files  a one-column FASTQ list or a two-column sample manifest.
 
 Optional flags:
 
 * --prefix          optional prefix for output file names
 * --inDir           option to specify directory containing sequence data
 * --outDir          option to specify directory for output files
-* --i               option to choose input type: fq (fastq) or fastqgz (gzipped fastq). This defaults to fq
+* --i               input type. Use `fq` (default), `fastqgz` for gzip, or `auto` to detect compression by filename.
 * --useFullPrimer	  option to use the full primer for counting reads rather than the trimmed primer
 * --alleleOrder     option to specify order of alleles output in locusTable file. Options are original (matches primer-probe file order) or alphabetical (default) 
 * --printMatched    option to output matched reads for each individual
@@ -127,6 +131,13 @@ singleSNP_alleleReads[1:5,1:5]
 
 ```
 
+The code examples write their output tables to a separate directory.
+
+```{r example-output-directory}
+example_output_dir <- "doc-example-output"
+dir.create(example_output_dir, showWarnings = FALSE)
+```
+
 ## Adjusting Read Counts
 
 This step is optional, but if run it does require that read correction factors were included in the primer probe file. If the primer probe file did not inlcude correction factors this step will generate errors.
@@ -139,7 +150,8 @@ One method of dealing with this is to adjust the read counts to account for this
 singleSNP_alleleReads_adjusted<-correctReads(singleSNP_locusTable,singleSNP_alleleReads)
 
 #write to file
-write.table(singleSNP_alleleReads_adjusted,"singleSNP_alleleReads_adjusted.txt",quote=FALSE,sep="\t")
+write.table(singleSNP_alleleReads_adjusted, file.path(example_output_dir, "singleSNP_alleleReads_adjusted.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
 
 ```
 
@@ -165,7 +177,7 @@ polyGenResults_singleSNP[1:5,1:5]
 
 ## Sample Summaries
 
-load sample summary from AmpliconReadCounter
+Load the bundled sample read summary.
 
 ```{r}
 GTscore_individualSummary<-read.delim("GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
@@ -257,7 +269,8 @@ singleSNP_summary<-summarizeGTscore(singleSNP_alleleReads, singleSNP_locusTable,
 head(singleSNP_summary)
 
 #write results
-write.table(singleSNP_summary,"singleSNP_summary.txt",quote=FALSE,sep="\t",row.names=FALSE)
+write.table(singleSNP_summary, file.path(example_output_dir, "singleSNP_summary.txt"),
+            quote=FALSE, sep="\t", row.names=FALSE)
 ```
 
 
@@ -314,27 +327,10 @@ The IDduplicateSamples function does all pairwise comparisons of samples and out
 * proportionCommon - The proportion of loci that had genotypes for both samples in a pair 
 * proportionMatch  - The proportion of loci that have identical genotypes in the sample pair
 
-```{r identify duplicate samples,eval=FALSE}
-#convert missing genotypes "0" to NA
-polyGenResults_singleSNP_NA<-polyGenResults_singleSNP
-polyGenResults_singleSNP_NA[polyGenResults_singleSNP_NA=="0"]<-NA
-
-#compare all samples, for each comparison get proportion of loci that have genotypes
-#in both samples (proportionCommon) and proportion of shared loci that have identical
-#genotypes (proportionMatch).
-#Samples with a high proportionCommon and high proportionMatch are likely duplicates
-polyGenResults_dupTest<-IDduplicateSamples(polyGenResults_singleSNP_NA)
-
-write.table(polyGenResults_dupTest,"polyGenResults_dupTest.txt",quote=FALSE,sep="\t",row.names=FALSE)
-
-```
-
-```{r duplicate sample results}
-polyGenResults_dupTest<-read.delim("polyGenResults_dupTest.txt",stringsAsFactors=FALSE)
+```{r identify-duplicate-samples}
+polyGenResults_dupTest <- IDduplicateSamples(polyGenResults_singleSNP)
 head(polyGenResults_dupTest)
-
 ```
-polyGenResults_dupTest
 
 Plot results of IDduplicateSamples
 
@@ -385,7 +381,7 @@ contaminatedSample
 
 Contaminated samples can alao be identified by an elevated contamination score.  In this example, samples with a contamination score > 0.3 are known to be contaminated.
 
-```{r }
+```{r sample-contamination-score}
 #plot histogram of contamination score
 ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=conScore),binwidth=0.02)+geom_vline(xintercept=0.3,lty="dashed")
 
@@ -401,7 +397,7 @@ contaminatedSamples2
 ```
 
 
-Plot genotype scatterplots for each sample
+Plot genotype scatterplots for each sample. Run this optional command to generate a full set. The three figures below are archived examples.
 
 ```{r sample-scatterplots, eval=FALSE}
 #Scatter Plots can show evidence of contamination or elevated ploidy
@@ -409,26 +405,22 @@ plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults
 #look at plots for samples, particularly for putatively contaminated samples identified by high heterozygosity
 ```
 
-```{r,echo = FALSE}
-library(knitr)
-```
-
 This is an example of a sample with no signs of contamination
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/KAROL05_0028_scatter.jpg")
+knitr::include_graphics("docs/figures/KAROL05_0028_scatter.jpg")
 ```
 
 This is an example of a potentially moderately contaminated sample
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/KGEOR05_0066_scatter.jpg")
+knitr::include_graphics("docs/figures/KGEOR05_0066_scatter.jpg")
 ```
 
 This is an example of a one of the contaminated samples that we created by combining reads from two individuals
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg")
+knitr::include_graphics("docs/figures/KAROL05_0009_KAROL05_0010_scatter.jpg")
 ```
 
 
@@ -443,7 +435,7 @@ poorQualitySNPs
 
 Scatter Plots can show evidence of systemic issues in read counting (off-target reads, biases) or elevated ploidy
 
-Plot genotype scatterplots per locus
+Plot genotype scatterplots per locus. Run this optional command to generate a full set.
 
 
 ```{r locus-scatterplots, eval=FALSE}
@@ -452,15 +444,14 @@ plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_single
 
 
 plot histogram of contamination score for loci.  An arbitrary score of 0.3 was set to identify problematic loci, but a lower or higher threshold may be more suitable.  Visual examinstion of loci with elevated scores is recommended.  In cases where there are very few heterozygous individuals, a high contamination score may be not truly reflect locus performance..
-```{r, warning=FALSE}
+```{r locus-contamination-score, warning=FALSE}
 #loci with high contamination scores should have scatterplots examined to ensure genotypes look accurate
 singleSNP_summary %>% ggplot(data=.) + geom_histogram(aes(x=conScore),binwidth=0.01)+geom_vline(xintercept=0.3)
 ```
 
 Plot contamination score vs minor allele frequency.  Loci with both a high contamination score and high minor allele frequency are likely to be problematic.
 
-```{r, warning=FALSE}
-
+```{r locus-contamination-maf, warning=FALSE}
 singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
 
 
@@ -473,7 +464,8 @@ singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
 <!-- ``` -->
 
 ```{r}
-write.table(polyGenResults_singleSNP,"polyGenResults_singleSNP.txt",quote=FALSE,sep="\t")
+write.table(polyGenResults_singleSNP, file.path(example_output_dir, "polyGenResults_singleSNP.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
 ```
 
 
@@ -482,20 +474,20 @@ Look at scatterplots for loci with high contamination score
 Example of a paralog
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/RAD3524_86_scatter.jpg")
+knitr::include_graphics("docs/figures/RAD3524_86_scatter.jpg")
 ```
 
 Example of a locus with with likely off-target sequence
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/RAD20110_50_scatter.jpg")
+knitr::include_graphics("docs/figures/RAD20110_50_scatter.jpg")
 ```
 
 
 Example of a locus that has high contamination score but may be fine
 
 ```{r, out.width = "50%", fig.pos="h", echo=FALSE}
-include_graphics("docs/figures/Ots_crRAD24807-74_1_scatter.jpg")
+knitr::include_graphics("docs/figures/Ots_crRAD24807-74_1_scatter.jpg")
 ```
 
 
@@ -508,7 +500,7 @@ When exporting files, you can either export the full results and remove any poor
 export genepop format with no filtering
 ```{r}
 #example with no filtering
-exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename="polyGenResults_singleSNP_genepop.txt")
+exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop.txt"))
 ```
 
 export genepop format with poor quality loci and contaminated sample removed
@@ -516,7 +508,7 @@ export genepop format with poor quality loci and contaminated sample removed
 #example with poor quality loci and contaminated sample removed
 exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,
               locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
-              filename="polyGenResults_singleSNP_genepop_filtered.txt")
+              filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop_filtered.txt"))
 ```
 
 #### Rubias format
@@ -536,7 +528,7 @@ head(sampleMetaData)
 
 export Rubias format with no filtering
 ```{r}
-exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename="polyGenResults_singleSNP_rubias.txt")
+exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias.txt"))
 ```
 
 export Rubias format with poor quality loci and contaminated sample removed
@@ -544,7 +536,7 @@ export Rubias format with poor quality loci and contaminated sample removed
 ```{r}
 exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,
              locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
-             filename="polyGenResults_singleSNP_rubias_filtered.txt")
+             filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias_filtered.txt"))
 ```
 
 

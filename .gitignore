@@ -7,3 +7,6 @@ __pycache__/
 /scatterPlots_loci/
 /scatterPlots_sample/
 /ratioPlots/
+/docs-build/
+/doc-example-output/
+/README.html

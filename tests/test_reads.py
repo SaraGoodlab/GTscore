@@ -118,15 +118,64 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(snps[-1], ["L129_1", "0,0", "0,1"])
         self.assertEqual(haplotypes[-1], ["L129", "0,0", "0,1"])
 
+    def test_counter_merges_repeated_reads_and_sorted_details_across_batches(self):
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        matched_a = "AAAACCCCCC"
+        matched_c = "AAAACCCCCG"
+        ambiguous = "AAAACCCCCCTCCCCCG"
+        primer_only = "AAAATATATA"
+        off_target = "TTTTACACAC"
+        sequences = [matched_c, off_target, matched_a.lower(), ambiguous, primer_only] * 9
+        sequences += [matched_a, primer_only]
+        records = [fastq(seq).encode() for seq in sequences]
+        (self.directory / "sample.fq.gz").write_bytes(
+            gzip.compress(b"".join(records[:19])) + gzip.compress(b"".join(records[19:]))
+        )
+        for prefix, options in [
+            ("whole_", ("--printMatched", "--printDiscarded")),
+            ("batched_", ("--batchSize", "1", "--printMatched", "--printDiscarded")),
+            ("tables_", ("--batchSize", "2")),
+        ]:
+            result = self.count(panel, "sample.fq.gz\n", "--i", "fastqgz", "--prefix", prefix, *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        whole = {p.name.removeprefix("whole_"): p.read_bytes() for p in self.output.glob("whole_*")}
+        batched = {p.name.removeprefix("batched_"): p.read_bytes() for p in self.output.glob("batched_*")}
+        tables = {p.name.removeprefix("tables_"): p.read_bytes() for p in self.output.glob("tables_*")}
+        self.assertEqual(batched, whole)
+        self.assertEqual(len(tables), 6)
+        self.assertEqual(tables, {name: whole[name] for name in tables})
+        self.assertEqual(self.table("batched_AlleleReads_singleSNPs.txt")[1], ["L1_1", "10,9"])
+        self.assertEqual(self.table("batched_AlleleReads_haplotypes.txt")[1], ["L1", "10,9"])
+        self.assertEqual(self.table("batched_sample_matchedReads.txt"), [
+            ["Sequence", "Count"], [matched_a, "10"], [matched_c, "9"],
+        ])
+        self.assertEqual(self.table("batched_sample_unmatchedReads.txt"), [
+            ["Sequence", "Count"], [primer_only, "10"], [off_target, "9"],
+        ])
+        self.assertEqual(self.table("batched_sample_ambiguousReads.txt"), [
+            ["Sequence", "Count"], [ambiguous, "9"],
+        ])
+        self.assertEqual(self.table("batched_GTscore_locusSummary.txt")[1], ["L1", "38", "19", "0.50", "9"])
+
+    def test_counter_rejects_nonpositive_batch_size(self):
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        self.write("s.fq", fastq("AAAACCCCCC"))
+        result = self.count(panel, "s.fq\n", "--batchSize", "0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("positive integer", result.stderr)
+        self.assertEqual(list(self.output.iterdir()), [])
+
     def test_counter_rejects_duplicate_and_truncated_inputs(self):
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
-        self.write("s.fq", "@bad\nAAAA\n")
+        self.write("s.fq", fastq("AAAACCCCCC") + "@bad\nAAAA\n")
         result = self.count(panel, "Sample\tPath\nsample\ts.fq\nsample\ts.fq\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Duplicate sample ID", result.stderr)
-        result = self.count(panel, "Sample\tPath\nsample\ts.fq\n")
+        result = self.count(panel, "Sample\tPath\nsample\ts.fq\n", "--batchSize", "1", "--printMatched")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Truncated", result.stderr)
+        self.assertIn("FASTQ record 2", result.stderr)
         self.assertEqual(list(self.output.iterdir()), [])
 
     def test_ambiguity_and_partial_haplotypes(self):
@@ -232,7 +281,7 @@ class ReadTests(unittest.TestCase):
         command = [
             "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", run_dir, "--panel", "run panel.tsv",
             "--samples", "sample manifest.tsv", "--in-dir", inputs, "--mode", "both",
-            "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
+            "--batch-size", "1", "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
             "--duplicates", "--plots",
         ]
         result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True,
@@ -248,6 +297,7 @@ class ReadTests(unittest.TestCase):
         self.assertIn("mixture\tNA\tA\tS-a.1\tA\tA", rubias)
         self.assertIn("mixture\tNA\tB\t002\tC\tC", rubias)
         self.assertIn("p_thresh\t0.05", (run_dir / "run.tsv").read_text())
+        self.assertIn("batch_size\t1", (run_dir / "run.tsv").read_text())
         self.assertIn("sample.a.fq", (run_dir / "inputs.tsv").read_text())
         self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())

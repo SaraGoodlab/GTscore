@@ -25,6 +25,13 @@ to set sample IDs explicitly. Relative FASTQ paths resolve against
 workflow auto-detects gzip by filename and reads all members of
 concatenated gzip files.
 
+The read counter processes up to 25,000 distinct sequences per batch by
+default. Tune this limit with `--batch-size` in the pipeline or
+`--batchSize` in the standalone Perl counter. Smaller batches use less
+memory and can repeat probe matching for sequences that appear in
+several batches. Optional read listings use temporary disk space to
+merge batches and preserve one sorted row per sequence.
+
 To start from a pair of existing count tables, pass `--locus-table` and
 `--allele-reads`, and select either `--mode singleSNPs` or
 `--mode haplotypes`. Call settings are available as `--p-thresh` and

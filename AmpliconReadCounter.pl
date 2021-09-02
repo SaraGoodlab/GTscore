@@ -8,20 +8,25 @@ use File::Temp qw(tempfile);
 use GTscore::IO qw(read_fastq sample_files validate_id stage_directory publish_outputs
                    output_handle close_output);
 use GTscore::Panel qw(load_panel classify_read haplotype_alleles);
+use GTscore::DetailRuns qw(add_detail_run finish_detail_runs);
 
 my ($panel_file, $manifest, $prefix, $input_dir, $output_dir) = ('', '', '', '', '.');
 my ($format, $order) = ('fq', 'alphabetical');
+my $batch_size = 25000;
 my ($full, $print_matched, $print_discarded, $help);
 my $usage = "Usage: perl AmpliconReadCounter.pl -p panel.tsv --files samples.tsv\n"
           . "    [--inDir DIR] [--outDir DIR] [--i fq|fastqgz|auto] [--prefix PREFIX]\n"
-          . "    [--useFullPrimer] [--alleleOrder original|alphabetical] [--printMatched] [--printDiscarded]\n";
+          . "    [--useFullPrimer] [--alleleOrder original|alphabetical] [--printMatched] [--printDiscarded]\n"
+          . "    [--batchSize N] (distinct sequences per batch, default 25000)\n";
 GetOptions('p=s' => \$panel_file, 'files=s' => \$manifest, 'prefix=s' => \$prefix,
            'inDir=s' => \$input_dir, 'outDir=s' => \$output_dir, 'i=s' => \$format,
            'useFullPrimer' => \$full, 'alleleOrder=s' => \$order,
            'printMatched' => \$print_matched, 'printDiscarded' => \$print_discarded,
+           'batchSize=i' => \$batch_size,
            'help' => \$help) && !@ARGV or die $usage;
 if ($help) { print $usage; exit 0; }
 die $usage unless length($panel_file) && length($manifest);
+die "--batchSize requires a positive integer\n" unless $batch_size > 0;
 validate_id($prefix, 'output prefix') if length $prefix;
 
 my $panel = load_panel($panel_file, $full, $order);
@@ -56,7 +61,6 @@ sub spool_counts {
 for my $entry (@samples) {
     my ($sample, $path) = @$entry;
     my %sequences;
-    my $total = read_fastq($path, $format, sub { ++$sequences{uc($_[1])}; });
     my (%snp_counts, %hap_counts, %totals, %detail);
     if ($print_matched) {
         $detail{matched} = output_handle($stage, "$prefix${sample}_matchedReads.txt");
@@ -70,13 +74,10 @@ for my $entry (@samples) {
         print {$detail{primer_only}} "Sequence\tCount\n";
     }
 
-    my @sequences = keys %sequences;
-    @sequences = sort @sequences if %detail;
-    for my $sequence (@sequences) {
-        my $count = $sequences{$sequence};
+    my $count_sequence = sub {
+        my ($sequence, $count) = @_;
         my ($category, $loci, $matches, $complete) = classify_read($panel, $sequence);
         $totals{$category} += $count;
-        print {$detail{$category}} "$sequence\t$count\n" if $detail{$category};
         $locus_primer{$loci->[0]} += $count if @$loci == 1;
         if ($category eq 'matched') {
             my ($locus) = @$loci;
@@ -91,7 +92,45 @@ for my $entry (@samples) {
         } elsif ($category eq 'ambiguous') {
             $locus_ambiguous{$_} += $count for @$loci;
         }
-    }
+        return $category;
+    };
+
+    my $write_detail = sub {
+        my ($sequence, $count, $category) = @_;
+        print {$detail{$category}} "$sequence\t$count\n"
+            or die "Cannot write $sample $category read details: $!\n";
+    };
+    my @detail_runs;
+    my $flush = sub {
+        my ($final) = @_;
+        return unless %sequences;
+        if (%detail) {
+            my $sorted_details = sub {
+                my ($emit) = @_;
+                for my $sequence (sort keys %sequences) {
+                    my $count = $sequences{$sequence};
+                    my $category = $count_sequence->($sequence, $count);
+                    $emit->($sequence, $count, $category) if exists $detail{$category};
+                }
+            };
+            if ($final && !@detail_runs) {
+                $sorted_details->($write_detail);
+            } else {
+                add_detail_run($stage, \@detail_runs, $sorted_details);
+            }
+        } else {
+            while (my ($sequence, $count) = each %sequences) {
+                $count_sequence->($sequence, $count);
+            }
+        }
+        %sequences = ();
+    };
+    my $total = read_fastq($path, $format, sub {
+        ++$sequences{uc($_[1])};
+        $flush->(0) if keys(%sequences) >= $batch_size;
+    });
+    $flush->(1);
+    finish_detail_runs($stage, \@detail_runs, $write_detail) if @detail_runs;
     close_output($detail{$_}, "$sample $_ reads")
         for grep { exists $detail{$_} } qw(matched ambiguous primer_only);
 

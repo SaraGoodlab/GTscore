@@ -28,6 +28,8 @@ Rscript /path/to/GTscore/GTscore_pipeline.R \
 
 The sample manifest can contain one FASTQ path per line or two tab-separated columns named `Sample` and `Path`. Use the two-column form to set sample IDs explicitly. Relative FASTQ paths resolve against `--in-dir` when supplied, or the working directory otherwise. The workflow auto-detects gzip by filename and reads all members of concatenated gzip files.
 
+The read counter processes up to 25,000 distinct sequences per batch by default. Tune this limit with `--batch-size` in the pipeline or `--batchSize` in the standalone Perl counter. Smaller batches use less memory and can repeat probe matching for sequences that appear in several batches. Optional read listings use temporary disk space to merge batches and preserve one sorted row per sequence.
+
 To start from a pair of existing count tables, pass `--locus-table` and `--allele-reads`, and select either `--mode singleSNPs` or `--mode haplotypes`. Call settings are available as `--p-thresh` and `--epsilon`. Add `--correct-reads` for SNP tables with correction factors, `--rubias --metadata FILE` for Rubias export, or `--duplicates` for duplicate comparisons. Rubias sample metadata uses `sample_type`, `repunit`, `collection`, and `indiv` columns. Run `Rscript GTscore_pipeline.R --help` for all options.
 
 Each completed run includes `run.tsv`, `inputs.tsv`, and `session-info.txt` with settings, input checksums and software versions. The commands below describe the original Chinook example and illustrate how to call the functions individually.

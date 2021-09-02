@@ -7,7 +7,7 @@ gt_pipeline_usage <- function() {
     "  Start from FASTQs:       --panel FILE --samples FILE [--in-dir DIR] [--input-format auto|fq|fastqgz]\n",
     "  Options:\n",
     "    --mode singleSNPs|haplotypes|both   Default singleSNPs, both requires FASTQ inputs\n",
-    "    --use-full-primer --allele-order alphabetical|original\n",
+    "    --use-full-primer --allele-order alphabetical|original --batch-size N (default 25000)\n",
     "    --p-thresh VALUE --epsilon VALUE --correct-reads\n",
     "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
     "    --min-match VALUE --min-common VALUE   Filter duplicate comparisons\n",
@@ -18,7 +18,8 @@ gt_pipeline_usage <- function() {
 gt_pipeline_options <- function(args) {
   options <- list(out_dir = "", locus_table = "", allele_reads = "", panel = "", samples = "",
                   in_dir = "", input_format = "auto", mode = "singleSNPs", use_full_primer = FALSE,
-                  allele_order = "alphabetical", p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE,
+                  allele_order = "alphabetical", batch_size = 25000,
+                  p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE,
                   genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
                   min_match = NA_real_, min_common = NA_real_)
   seen <- character()
@@ -88,6 +89,9 @@ gt_pipeline <- function(args, script_dir) {
   mode <- match.arg(options$mode, c("singleSNPs", "haplotypes", "both"))
   options$input_format <- match.arg(options$input_format, c("auto", "fq", "fastqgz"))
   options$allele_order <- match.arg(options$allele_order, c("alphabetical", "original"))
+  if (options$batch_size < 1 || options$batch_size != floor(options$batch_size)) {
+    stop("--batch-size requires a positive integer", call. = FALSE)
+  }
   if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
   if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
   modes <- if (mode == "both") c("singleSNPs", "haplotypes") else mode
@@ -124,7 +128,8 @@ gt_pipeline <- function(args, script_dir) {
   if (raw) {
     counter <- file.path(script_dir, "AmpliconReadCounter.pl")
     arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
-                   "--i", options$input_format, "--alleleOrder", options$allele_order)
+                   "--i", options$input_format, "--alleleOrder", options$allele_order,
+                   "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE))
     if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
     if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
     status <- system2("perl", shQuote(arguments))
@@ -165,7 +170,8 @@ gt_pipeline <- function(args, script_dir) {
   }
   perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
   implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) c("AmpliconReadCounter.pl",
-                                                                  "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm"))
+                                                                  "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm",
+                                                                  "lib/GTscore/DetailRuns.pm"))
   code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
                          paste0("md5.", implementation))
   details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,

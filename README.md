@@ -244,8 +244,11 @@ The polyGen function uses maximum likelihood to call single SNPs and
 microhaplotypes across multiple ploidy levels. McKinney et al. (2018)
 describe the genotyping algorithm.
 
-Two arguments are required for polyGen, the locusTable and alleleReads
-files output by AmpliconReadCounter.
+Pass the locus table and allele counts from AmpliconReadCounter to
+`polyGen()`. To reuse the same counts for calling, summaries, and
+plotting in R, call `prepareAlleleCounts()` once as shown below. The
+command-line pipeline does this automatically. The input and output TSV
+formats are the same for both workflows.
 
 Optional arguments for polyGen are:
 
@@ -254,7 +257,8 @@ Optional arguments for polyGen are:
 
 ``` r
 #generate singleSNP genotypes using the polyGen algorithm
-polyGenResults_singleSNP<-polyGen(singleSNP_locusTable,singleSNP_alleleReads)
+prepared_singleSNP_reads <- prepareAlleleCounts(singleSNP_locusTable, singleSNP_alleleReads)
+polyGenResults_singleSNP <- polyGen(singleSNP_locusTable, prepared_singleSNP_reads)
 
 polyGenResults_singleSNP[1:5,1:5]
 ```
@@ -294,7 +298,7 @@ head(GTscore_individualSummary)
 summarize single SNP results for samples
 
 ``` r
-singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,singleSNP_alleleReads,singleSNP_locusTable)
+singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,prepared_singleSNP_reads,singleSNP_locusTable)
 head(singleSNP_sampleSummary)
 ```
 
@@ -404,7 +408,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=conScore,y=Heterozygosi
 summarize single SNP results for loci
 
 ``` r
-singleSNP_summary<-summarizeGTscore(singleSNP_alleleReads, singleSNP_locusTable, polyGenResults_singleSNP)
+singleSNP_summary<-summarizeGTscore(prepared_singleSNP_reads, singleSNP_locusTable, polyGenResults_singleSNP)
 
 head(singleSNP_summary)
 ```
@@ -621,7 +625,7 @@ generate a full set. The three figures below are archived examples.
 
 ``` r
 #Scatter Plots can show evidence of contamination or elevated ploidy
-plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_sample")
+plotGenotypes_sample(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_sample")
 #look at plots for samples, particularly for putatively contaminated samples identified by high heterozygosity
 ```
 
@@ -656,7 +660,7 @@ Plot genotype scatterplots per locus. Run this optional command to
 generate a full set.
 
 ``` r
-plotGenotypes(singleSNP_locusTable, singleSNP_alleleReads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_loci")
+plotGenotypes(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_loci")
 ```
 
 plot histogram of contamination score for loci. An arbitrary score of

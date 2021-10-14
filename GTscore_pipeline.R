@@ -141,10 +141,11 @@ gt_pipeline <- function(args, script_dir) {
     locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
     reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
     loci <- gt_pipeline_table(locus_path)
-    reads <- gt_pipeline_table(reads_path, row_names = 1L)
+    reads <- prepareAlleleCounts(loci, gt_pipeline_table(reads_path, row_names = 1L))
     if (options$correct_reads && kind == "singleSNPs") {
-      reads <- correctReads(loci, reads)
-      gt_pipeline_tsv(reads, file.path(stage, "AlleleReads_singleSNPs_corrected.txt"), row_names = TRUE)
+      reads <- gt_correct_counts(loci, reads)
+      gt_pipeline_tsv(gt_correction_table(reads), file.path(stage, "AlleleReads_singleSNPs_corrected.txt"),
+                      row_names = TRUE)
     }
     calls <- polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon)
     summaries <- gt_qc(calls, reads, loci)

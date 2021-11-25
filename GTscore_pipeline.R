@@ -8,7 +8,7 @@ gt_pipeline_usage <- function() {
     "  Options:\n",
     "    --mode singleSNPs|haplotypes|both   Default singleSNPs, both requires FASTQ inputs\n",
     "    --use-full-primer --allele-order alphabetical|original --batch-size N (default 25000)\n",
-    "    --p-thresh VALUE --epsilon VALUE --correct-reads\n",
+    "    --p-thresh VALUE --epsilon VALUE --correct-reads --call-diagnostics\n",
     "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
     "    --min-match VALUE --min-common VALUE   Filter duplicate comparisons\n",
     sep = ""
@@ -19,7 +19,7 @@ gt_pipeline_options <- function(args) {
   options <- list(out_dir = "", locus_table = "", allele_reads = "", panel = "", samples = "",
                   in_dir = "", input_format = "auto", mode = "singleSNPs", use_full_primer = FALSE,
                   allele_order = "alphabetical", batch_size = 25000,
-                  p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE,
+                  p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE, call_diagnostics = FALSE,
                   genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
                   min_match = NA_real_, min_common = NA_real_)
   seen <- character()
@@ -147,7 +147,9 @@ gt_pipeline <- function(args, script_dir) {
       gt_pipeline_tsv(gt_correction_table(reads), file.path(stage, "AlleleReads_singleSNPs_corrected.txt"),
                       row_names = TRUE)
     }
-    calls <- polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon)
+    diagnostics <- if (options$call_diagnostics) file.path(stage, paste0("callDiagnostics_", kind, ".tsv"))
+    calls <- polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon,
+                     diagnostics_file = diagnostics)
     summaries <- gt_qc(calls, reads, loci)
     gt_pipeline_tsv(calls, file.path(stage, paste0("polyGenResults_", kind, ".txt")), row_names = TRUE)
     gt_pipeline_tsv(summaries$locus, file.path(stage, paste0("locusSummary_", kind, ".tsv")))

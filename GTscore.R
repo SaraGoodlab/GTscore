@@ -168,13 +168,18 @@ gt_genotype_model <- function(n_alleles, ploidy, epsilon) {
   list(genotypes = genotypes, log_probabilities = log(probabilities), impossible = impossible)
 }
 
-gt_call_locus <- function(counts, alleles, model, p_thresh) {
+gt_call_locus <- function(counts, alleles, model, p_thresh, emit = NULL) {
   n_samples <- ncol(counts)
   calls <- rep.int("0", n_samples)
   if (!n_samples) return(calls)
-  has_reads <- colSums(counts) > 0
+  depth <- colSums(counts)
+  has_reads <- depth > 0
   if (ncol(model$genotypes) == 1L) {
     calls[has_reads] <- paste(alleles[model$genotypes[, 1]], collapse = ",")
+    if (!is.null(emit)) {
+      reason <- ifelse(has_reads, NA_character_, "zero_depth")
+      emit(seq_len(n_samples), depth, calls, NA_real_, NA_real_, reason)
+    }
     return(calls)
   }
 
@@ -191,20 +196,26 @@ gt_call_locus <- function(counts, alleles, model, p_thresh) {
     scores[best_index] <- -Inf
     runner_up <- apply(scores, 2, max)
     eligible <- which(has_reads[columns] & is.finite(best_score))
-    lr <- 2 * (best_score[eligible] - runner_up[eligible])
-    passing <- eligible[pchisq(lr, 1, lower.tail = FALSE) < p_thresh]
+    gap <- best_score[eligible] - runner_up[eligible]
+    p_value <- pchisq(2 * gap, 1, lower.tail = FALSE)
+    passing <- eligible[p_value < p_thresh]
     calls[columns[passing]] <- vapply(best[passing], function(i) {
       paste(alleles[model$genotypes[, i]], collapse = ",")
     }, character(1))
+    if (!is.null(emit)) {
+      reason <- ifelse(has_reads[columns], "no_finite_likelihood", "zero_depth")
+      reason[eligible] <- ifelse(gap == 0, "likelihood_tie", "insufficient_likelihood_gap")
+      reason[passing] <- NA_character_
+      full_gap <- full_p <- rep(NA_real_, length(columns))
+      full_gap[eligible] <- gap
+      full_p[eligible] <- p_value
+      emit(columns, depth[columns], calls[columns], full_gap, full_p, reason)
+    }
   }
   calls
 }
 
-polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01) {
-  gt_validate_probability(p_thresh, "p_thresh")
-  gt_validate_probability(epsilon, "epsilon", allow_one = FALSE)
-  loci <- gt_loci(locusTable)
-  reads <- gt_count_view(loci, readCounts, "readCounts")
+gt_call_grid <- function(loci, reads, p_thresh, epsilon, diagnostics = NULL) {
   result <- matrix("0", nrow(loci), length(reads$samples),
                    dimnames = list(loci$Locus_ID, reads$samples))
   if (!length(result)) return(result)
@@ -218,8 +229,38 @@ polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01) {
     if (!exists(key, models, inherits = FALSE)) {
       models[[key]] <- gt_genotype_model(length(alleles), ploidy, epsilon)
     }
-    result[i, ] <- gt_call_locus(counts, alleles, models[[key]], p_thresh)
+    emit <- if (!is.null(diagnostics)) {
+      function(columns, depth, calls, gap, p, reason) {
+        rows <- data.frame(Locus_ID = loci$Locus_ID[i], Sample = reads$samples[columns],
+                           ReadDepth = depth, Genotype = calls, LogLikelihoodGap = gap,
+                           LikelihoodPValue = p, NoCallReason = reason)
+        write.table(rows, diagnostics, sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE)
+      }
+    }
+    result[i, ] <- gt_call_locus(counts, alleles, models[[key]], p_thresh, emit)
   }
+  result
+}
+
+polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, diagnostics_file = NULL) {
+  gt_validate_probability(p_thresh, "p_thresh")
+  gt_validate_probability(epsilon, "epsilon", allow_one = FALSE)
+  loci <- gt_loci(locusTable)
+  reads <- gt_count_view(loci, readCounts, "readCounts")
+  if (is.null(diagnostics_file)) return(gt_call_grid(loci, reads, p_thresh, epsilon))
+
+  if (any(grepl("[\t\r\n]", c(loci$Locus_ID, reads$samples)))) {
+    stop("Diagnostics TSV sample and locus IDs cannot contain tabs or line breaks", call. = FALSE)
+  }
+  result <- NULL
+  gt_write_output(diagnostics_file, function(path) {
+    handle <- file(path, open = "wt")
+    on.exit(close(handle))
+    header <- c("Locus_ID", "Sample", "ReadDepth", "Genotype", "LogLikelihoodGap",
+                "LikelihoodPValue", "NoCallReason")
+    writeLines(paste(header, collapse = "\t"), handle)
+    result <<- gt_call_grid(loci, reads, p_thresh, epsilon, handle)
+  })
   result
 }
 

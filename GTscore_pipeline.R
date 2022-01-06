@@ -10,6 +10,7 @@ gt_pipeline_usage <- function() {
     "    --use-full-primer --allele-order alphabetical|original --batch-size N (default 25000)\n",
     "    --p-thresh VALUE --epsilon VALUE --correct-reads --call-diagnostics\n",
     "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
+    "    --qc-report [--read-summary FILE]  Write one HTML QC report\n",
     "    --min-match VALUE --min-common VALUE   Filter duplicate comparisons\n",
     sep = ""
   )
@@ -21,6 +22,7 @@ gt_pipeline_options <- function(args) {
                   allele_order = "alphabetical", batch_size = 25000,
                   p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE, call_diagnostics = FALSE,
                   genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
+                  qc_report = FALSE, read_summary = "",
                   min_match = NA_real_, min_common = NA_real_)
   seen <- character()
   i <- 1L
@@ -95,6 +97,9 @@ gt_pipeline <- function(args, script_dir) {
   if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
   if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
   modes <- if (mode == "both") c("singleSNPs", "haplotypes") else mode
+  if (nzchar(options$read_summary) && !options$qc_report) {
+    stop("--read-summary requires --qc-report", call. = FALSE)
+  }
   if (nzchar(options$metadata) && !options$rubias) stop("--metadata requires --rubias", call. = FALSE)
   if ((!is.na(options$min_match) || !is.na(options$min_common)) && !options$duplicates) {
     stop("--min-match and --min-common require --duplicates", call. = FALSE)
@@ -121,6 +126,7 @@ gt_pipeline <- function(args, script_dir) {
     c(options$locus_table, options$allele_reads)
   }
   if (nzchar(options$metadata)) paths <- c(paths, options$metadata)
+  if (nzchar(options$read_summary)) paths <- c(paths, options$read_summary)
   paths <- unique(normalizePath(paths, winslash = "/", mustWork = TRUE))
   checksums <- tools::md5sum(paths)
   if (anyNA(checksums)) stop("Could not fingerprint all run inputs", call. = FALSE)
@@ -137,12 +143,24 @@ gt_pipeline <- function(args, script_dir) {
   }
 
   meta <- if (nzchar(options$metadata)) gt_pipeline_table(options$metadata)
+  report <- NULL
+  if (options$qc_report) {
+    source(file.path(script_dir, "GTscore_report.R"), local = TRUE)
+    read_summary_file <- if (nzchar(options$read_summary)) options$read_summary else if (raw) {
+      file.path(stage, "GTscore_individualSummary.txt")
+    }
+    read_summary <- if (!is.null(read_summary_file)) gt_pipeline_table(read_summary_file)
+    report <- file(file.path(stage, "QC_report.html"), open = "wt", encoding = "UTF-8")
+    on.exit(if (!is.null(report)) close(report), add = TRUE, after = FALSE)
+    gt_report_start(report, file.path(script_dir, "lib/qc-report.css"), modes, options)
+  }
   for (kind in modes) {
     locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
     reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
     loci <- gt_pipeline_table(locus_path)
     reads <- prepareAlleleCounts(loci, gt_pipeline_table(reads_path, row_names = 1L))
-    if (options$correct_reads && kind == "singleSNPs") {
+    corrected <- options$correct_reads && kind == "singleSNPs"
+    if (corrected) {
       reads <- gt_correct_counts(loci, reads)
       gt_pipeline_tsv(gt_correction_table(reads), file.path(stage, "AlleleReads_singleSNPs_corrected.txt"),
                       row_names = TRUE)
@@ -160,12 +178,25 @@ gt_pipeline <- function(args, script_dir) {
       plotGenotypes(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("locusPlots_", kind)))
       plotGenotypes_sample(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("samplePlots_", kind)))
     }
+    duplicate_result <- NULL
     if (options$duplicates) {
       min_match <- if (!is.na(options$min_match)) options$min_match
       min_common <- if (!is.na(options$min_common)) options$min_common
+      collector <- if (!is.null(report)) gt_report_duplicates(min_match, min_common)
       IDduplicateSamples(calls, minMatch = min_match, minCommon = min_common,
-                         filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")))
+                         filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")),
+                         on_pairs = collector$accept)
+      if (!is.null(collector)) duplicate_result <- collector$result()
     }
+    if (!is.null(report)) {
+      if (kind == modes[1]) gt_report_read_assignment(report, read_summary, colnames(calls))
+      gt_report_mode(report, kind, loci, calls, reads, summaries, duplicate_result, diagnostics, corrected)
+    }
+  }
+  if (!is.null(report)) {
+    gt_report_finish(report, file.path(script_dir, "lib/qc-report.js"))
+    close(report)
+    report <- NULL
   }
   revision <- if (nzchar(Sys.which("git"))) {
     attempt <- suppressWarnings(system2("git", c("-C", shQuote(script_dir), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE))
@@ -174,7 +205,8 @@ gt_pipeline <- function(args, script_dir) {
   perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
   implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) c("AmpliconReadCounter.pl",
                                                                   "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm",
-                                                                  "lib/GTscore/DetailRuns.pm"))
+                                                                  "lib/GTscore/DetailRuns.pm"),
+                      if (options$qc_report) c("GTscore_report.R", "lib/qc-report.css", "lib/qc-report.js"))
   code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
                          paste0("md5.", implementation))
   details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,

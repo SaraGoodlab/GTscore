@@ -44,6 +44,23 @@ Reads that support both alleles at a SNP or have probe support at multiple candi
 
 For Genepop, the default export includes diploid loci. The legacy `exportParalogs=TRUE` flag can include haploid loci. Genepop supports those two ploidies. Rubias export uses diploid loci and matches sample metadata by unique `indiv`. [Genepop input format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html) · [Rubias input format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
 
+### QC report and per-call diagnostics
+
+Add `--qc-report` to write one `QC_report.html` for the run, including both SNP and haplotype results when using `--mode both`. Open it in a browser to filter sample and locus tables by ID, call rate, or allele imbalance. **Inspect** draws a read-count scatterplot on demand for a biallelic locus or for a sample across diploid biallelic loci. The report embeds the data for these plots, so its size grows with the number of biallelic calls.
+
+FASTQ runs include read assignment automatically. For a run from count tables, pass `--read-summary GTscore_individualSummary.txt` to include the original read assignment. Add `--duplicates` to show duplicate candidates. When no pair thresholds are supplied, the report uses the example screening values of 80% genotype match and 75% shared loci. You can override either value with `--min-match` or `--min-common`. The report shows up to 100 candidates per analysis mode and links to the duplicate TSV.
+
+Add `--call-diagnostics` to write `callDiagnostics_singleSNPs.tsv`, `callDiagnostics_haplotypes.tsv`, or both. The TSV includes one row per locus and sample with read depth, the final genotype, the natural-log likelihood gap between the best and second-best genotypes, the likelihood-ratio p-value, and the no-call reason. Depth reflects the counts used by the caller, including corrections when enabled. You can also pass `diagnostics_file = "calls.tsv"` to `polyGen()` in R.
+
+| No-call reason | Meaning |
+| --- | --- |
+| `zero_depth` | The total allele depth used by the caller is zero. |
+| `no_finite_likelihood` | The model assigned no finite likelihood to any candidate genotype. |
+| `likelihood_tie` | Two or more candidates tied for the best likelihood. |
+| `insufficient_likelihood_gap` | The best candidate missed the likelihood-ratio cutoff. |
+
+`NoCallReason` is `NA` for a called genotype. The gap and p-value are `NA` when there is no likelihood comparison, such as a locus with a single possible genotype. The gap can be `Inf` when several candidates were considered and exactly one had a finite likelihood.
+
 The [Word manual](GTScoreDocumentation%20V1.3.docx) covers the individual commands and optional diagnostics.
 
 ## About the data

@@ -1,3 +1,4 @@
+import csv
 import gzip
 import os
 import subprocess
@@ -269,7 +270,7 @@ class ReadTests(unittest.TestCase):
         )
         inputs = self.directory / "read files"
         inputs.mkdir()
-        (inputs / "sample.a.fq").write_text(fastq("AAAACCCCCC") * 20)
+        (inputs / "sample.a.fq").write_text(fastq("AAAACCCCCC") * 20 + fastq("AAAACCCCCCTCCCCCG"))
         (inputs / "sample.b.fq").write_text(fastq("AAAACCCCCG") * 20)
         self.write("sample manifest.tsv", "Sample\tPath\nS-a.1\tsample.a.fq\n002\tsample.b.fq\n")
         self.write(
@@ -282,7 +283,8 @@ class ReadTests(unittest.TestCase):
             "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", run_dir, "--panel", "run panel.tsv",
             "--samples", "sample manifest.tsv", "--in-dir", inputs, "--mode", "both",
             "--batch-size", "1", "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
-            "--duplicates", "--plots",
+            "--duplicates", "--min-match", "0", "--min-common", "1",
+            "--plots", "--qc-report", "--call-diagnostics",
         ]
         result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True,
                                 env={**os.environ, "TZ": ""})
@@ -302,11 +304,34 @@ class ReadTests(unittest.TestCase):
         self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())
 
+        html = (run_dir / "QC_report.html").read_text()
+        self.assertEqual(html.count('<section class="mode"'), 2)
+        self.assertIn("Read assignment", html)
+        self.assertIn("4.8%", html)
+        self.assertIn("1 pair meets the screening criteria", html)
+        self.assertIn("duplicatePairs_haplotypes.tsv", html)
+        self.assertIn('data-plot-counts', html)
+        self.assertIn("callDiagnostics_singleSNPs.tsv", html)
+        self.assertNotIn('<script src=', html)
+        for mode in ("singleSNPs", "haplotypes"):
+            with (run_dir / f"callDiagnostics_{mode}.tsv").open() as handle:
+                rows = list(csv.DictReader(handle, delimiter="\t"))
+            self.assertEqual([row["Sample"] for row in rows], ["S-a.1", "002"])
+            self.assertEqual([row["ReadDepth"] for row in rows], ["20", "20"])
+            self.assertEqual([row["Genotype"] for row in rows], ["A,A", "C,C"])
+            self.assertTrue(all(float(row["LogLikelihoodGap"]) > 0 for row in rows))
+            self.assertTrue(all(row["NoCallReason"] == "NA" for row in rows))
+
         replay = self.output / "run 2"
+        self.write("legacy read summary.tsv", (
+            "Sample\tTotal Reads\tOff-target Reads\tPrimer Only Reads\tPrimer Probe Reads\n"
+            "002\t20\t0\t0\t20\n"
+        ))
         replay_command = [
             "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", replay,
             "--locus-table", run_dir / "LocusTable_singleSNPs.txt",
             "--allele-reads", run_dir / "AlleleReads_singleSNPs.txt",
+            "--qc-report", "--read-summary", "legacy read summary.tsv",
         ]
         result = subprocess.run(replay_command, cwd=self.directory, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -315,9 +340,40 @@ class ReadTests(unittest.TestCase):
             (run_dir / "polyGenResults_singleSNPs.txt").read_bytes(),
         )
 
+        replay_report = (replay / "QC_report.html").read_text()
+        self.assertIn("predates the ambiguous-read count", replay_report)
+        self.assertIn("Samples missing from the read summary", replay_report)
+        self.assertIn("Enable duplicate comparisons", replay_report)
+        self.assertFalse((replay / "callDiagnostics_singleSNPs.tsv").exists())
+
         second = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
         self.assertNotEqual(second.returncode, 0)
         self.assertIn("Output directory must be new", second.stderr)
+
+
+    def test_count_table_report_escapes_ids_and_reports_no_calls(self):
+        locus = 'L<mark>1</mark>'
+        sample = 'A&"<img src=x>'
+        self.write("loci.tsv", f"Locus_ID\tploidy\talleles\n{locus}\t2\tA,C\n")
+        self.write("counts.tsv", f"\t{sample}\n{locus}\t0,0\n")
+        run = self.output / "report"
+        command = [
+            "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", run,
+            "--locus-table", "loci.tsv", "--allele-reads", "counts.tsv",
+            "--qc-report", "--call-diagnostics",
+        ]
+        result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        html = (run / "QC_report.html").read_text()
+        self.assertIn("L&lt;mark&gt;1&lt;/mark&gt;", html)
+        self.assertIn("A&amp;&quot;&lt;img src=x&gt;", html)
+        self.assertNotIn("<img src=x>", html)
+        self.assertIn("Read assignment is available for FASTQ runs", html)
+        with (run / "callDiagnostics_singleSNPs.tsv").open() as handle:
+            row, = csv.DictReader(handle, delimiter="\t")
+        self.assertEqual(row["Locus_ID"], locus)
+        self.assertEqual(row["Sample"], sample)
+        self.assertEqual(row["NoCallReason"], "zero_depth")
 
 
 if __name__ == "__main__":

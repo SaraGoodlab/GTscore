@@ -783,7 +783,7 @@ readCorrection <- function(readData) gt_correct_row(readData, gt_format_counts)
 campbellType <- function(readData) gt_correct_row(readData, gt_campbell_calls)
 
 IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon = NULL,
-                               filename = NULL, blockSize = 128L) {
+                               filename = NULL, blockSize = 128L, on_pairs = NULL) {
   genotypes <- gt_grid(genotypes, "genotypes")
   for (name in c("MAF", "minMatch", "minCommon")) {
     value <- get(name)
@@ -792,6 +792,10 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
   if (!is.numeric(blockSize) || length(blockSize) != 1L || !is.finite(blockSize) ||
       blockSize < 1 || blockSize != floor(blockSize)) {
     stop("blockSize must be a positive integer", call. = FALSE)
+  }
+
+  if (!is.null(on_pairs) && !is.function(on_pairs)) {
+    stop("on_pairs must be a function", call. = FALSE)
   }
 
   levels <- unique(genotypes[gt_called(genotypes)])
@@ -832,10 +836,12 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
         if (!is.null(minMatch)) keep <- keep & !is.na(match_rate) & match_rate >= minMatch
         if (!is.null(minCommon)) keep <- keep & !is.na(common_rate) & common_rate >= minCommon
         if (any(keep)) {
-          emit(data.frame(Sample1 = samples[i], Sample2 = samples[j][keep],
-                          matchedGenotypes = matched[keep], commonGenotypes = common[keep],
-                          proportionMatch = match_rate[keep], proportionCommon = common_rate[keep],
-                          totalLoci = n_loci, row.names = NULL, stringsAsFactors = FALSE))
+          rows <- data.frame(Sample1 = samples[i], Sample2 = samples[j][keep],
+                             matchedGenotypes = matched[keep], commonGenotypes = common[keep],
+                             proportionMatch = match_rate[keep], proportionCommon = common_rate[keep],
+                             totalLoci = n_loci, row.names = NULL, stringsAsFactors = FALSE)
+          emit(rows)
+          if (!is.null(on_pairs)) on_pairs(rows)
         }
       }
     }

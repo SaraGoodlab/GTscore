@@ -8,6 +8,8 @@ gt_pipeline_usage <- function() {
     "  Options:\n",
     "    --mode singleSNPs|haplotypes|both   Default singleSNPs, both requires FASTQ inputs\n",
     "    --use-full-primer --allele-order alphabetical|original --batch-size N (default 25000)\n",
+    "    --workers N --checkpoint-dir DIR --retries N (defaults: 1 worker, 0 retries)\n",
+    "    --sequence-budget N (distinct sequences across workers, 0 disables the limit)\n",
     "    --p-thresh VALUE --epsilon VALUE --correct-reads --call-diagnostics\n",
     "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
     "    --qc-report [--read-summary FILE]  Write one HTML QC report\n",
@@ -19,7 +21,8 @@ gt_pipeline_usage <- function() {
 gt_pipeline_options <- function(args) {
   options <- list(out_dir = "", locus_table = "", allele_reads = "", panel = "", samples = "",
                   in_dir = "", input_format = "auto", mode = "singleSNPs", use_full_primer = FALSE,
-                  allele_order = "alphabetical", batch_size = 25000,
+                  allele_order = "alphabetical", batch_size = 25000, workers = 1,
+                  checkpoint_dir = "", retries = 0, sequence_budget = 0,
                   p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE, call_diagnostics = FALSE,
                   genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
                   qc_report = FALSE, read_summary = "",
@@ -65,6 +68,18 @@ gt_pipeline_fastqs <- function(manifest, input_dir) {
   paths
 }
 
+gt_pipeline_directory_path <- function(path) {
+  parent <- dirname(path)
+  if (dir.exists(path) || identical(path, parent)) {
+    return(normalizePath(path, winslash = "/", mustWork = TRUE))
+  }
+  parent <- gt_pipeline_directory_path(parent)
+  name <- basename(path)
+  if (name == "..") return(dirname(parent))
+  if (name == ".") return(parent)
+  file.path(parent, name, fsep = "/")
+}
+
 gt_pipeline_table <- function(path, row_names = NULL) {
   read.delim(path, header = TRUE, row.names = row_names, check.names = FALSE,
              stringsAsFactors = FALSE, colClasses = "character", quote = "", comment.char = "")
@@ -94,6 +109,19 @@ gt_pipeline <- function(args, script_dir) {
   if (options$batch_size < 1 || options$batch_size != floor(options$batch_size)) {
     stop("--batch-size requires a positive integer", call. = FALSE)
   }
+  if (options$workers < 1 || options$workers != floor(options$workers)) {
+    stop("--workers requires a positive integer", call. = FALSE)
+  }
+  if (options$retries < 0 || options$retries != floor(options$retries)) {
+    stop("--retries requires a nonnegative integer", call. = FALSE)
+  }
+  if (options$sequence_budget < 0 || options$sequence_budget != floor(options$sequence_budget)) {
+    stop("--sequence-budget requires a nonnegative integer", call. = FALSE)
+  }
+  if (tables && (options$workers != 1 || options$retries != 0 || options$sequence_budget != 0 ||
+                 nzchar(options$checkpoint_dir))) {
+    stop("Worker, checkpoint, retry and sequence budget options apply to FASTQ inputs", call. = FALSE)
+  }
   if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
   if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
   modes <- if (mode == "both") c("singleSNPs", "haplotypes") else mode
@@ -118,6 +146,19 @@ gt_pipeline <- function(args, script_dir) {
   }
   parent <- normalizePath(gt_output_dir(dirname(out)), winslash = "/", mustWork = TRUE)
   out <- file.path(parent, basename(out))
+  if (nzchar(options$checkpoint_dir)) {
+    options$checkpoint_dir <- gt_pipeline_directory_path(path.expand(options$checkpoint_dir))
+    # The results directory must stay absent until the complete run is published.
+    output_path <- gt_pipeline_directory_path(out)
+    checkpoint_path <- options$checkpoint_dir
+    if (.Platform$OS.type == "windows") {
+      output_path <- tolower(output_path)
+      checkpoint_path <- tolower(checkpoint_path)
+    }
+    if (identical(checkpoint_path, output_path) || startsWith(checkpoint_path, paste0(output_path, "/"))) {
+      stop("--checkpoint-dir must be outside --out-dir", call. = FALSE)
+    }
+  }
   stage <- tempfile(pattern = ".gtscore-", tmpdir = parent)
   if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
   on.exit(unlink(stage, recursive = TRUE))
@@ -135,7 +176,11 @@ gt_pipeline <- function(args, script_dir) {
     counter <- file.path(script_dir, "AmpliconReadCounter.pl")
     arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
                    "--i", options$input_format, "--alleleOrder", options$allele_order,
-                   "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE))
+                   "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE),
+                   "--workers", format(options$workers, scientific = FALSE, trim = TRUE),
+                   "--retries", format(options$retries, scientific = FALSE, trim = TRUE),
+                   "--sequenceBudget", format(options$sequence_budget, scientific = FALSE, trim = TRUE))
+    if (nzchar(options$checkpoint_dir)) arguments <- c(arguments, "--checkpointDir", options$checkpoint_dir)
     if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
     if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
     status <- system2("perl", shQuote(arguments))
@@ -205,7 +250,7 @@ gt_pipeline <- function(args, script_dir) {
   perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
   implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) c("AmpliconReadCounter.pl",
                                                                   "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm",
-                                                                  "lib/GTscore/DetailRuns.pm"),
+                                                                  "lib/GTscore/DetailRuns.pm", "lib/GTscore/SampleJobs.pm"),
                       if (options$qc_report) c("GTscore_report.R", "lib/qc-report.css", "lib/qc-report.js"))
   code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
                          paste0("md5.", implementation))

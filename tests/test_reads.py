@@ -167,6 +167,95 @@ class ReadTests(unittest.TestCase):
         self.assertIn("positive integer", result.stderr)
         self.assertEqual(list(self.output.iterdir()), [])
 
+    def test_counter_parallel_and_resumed_outputs_match_serial(self):
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        records = fastq("AAAACCCCCC") * 5 + fastq("AAAACCCCCCTCCCCCG") + fastq("TTTTACACAC")
+        (self.directory / "valid.fq.gz").write_bytes(gzip.compress(records.encode()))
+        self.write("invalid.fq", "@bad\nAAAA\n")
+        self.write("empty.fq", "")
+        samples = "Sample\tPath\nz.gzip\tvalid.fq.gz\na.plain\tinvalid.fq\ne.empty\tempty.fq\n"
+        options = ("--i", "auto", "--batchSize", "1", "--printMatched", "--printDiscarded")
+        cache = self.directory / "count checkpoints"
+        checkpoint = ("--checkpointDir", cache)
+
+        failed = self.count(panel, samples, *options, *checkpoint, "--workers", "2", "--retries", "1")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Truncated invalid.fq", failed.stderr)
+        self.assertEqual(failed.stderr.count("Retrying a.plain"), 1)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(len(list(cache.iterdir())), 2)
+        self.assertTrue(all(p.name.startswith("sample-") for p in cache.iterdir()))
+
+        self.write("invalid.fq", fastq("AAAACCCCCG") * 3)
+        for prefix, extra_options, hits in [
+            ("parallel_", ("--workers", "2"), None),
+            ("resumed_", (*checkpoint, "--workers", "2"), 2),
+            ("cached_", checkpoint, 3),
+            ("budgeted_", (*checkpoint, "--workers", "3", "--sequenceBudget", "2"), 3),
+            ("serial_", (), None),
+        ]:
+            result = self.count(panel, samples, *options, *extra_options, "--prefix", prefix)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stderr, "")
+            if hits is not None:
+                self.assertIn(f"Reused {hits} of 3 sample checkpoints", result.stdout)
+            if prefix == "budgeted_":
+                self.assertIn("Sequence budget allows 2 workers with batches of up to 1 sequences", result.stdout)
+
+        def outputs(prefix):
+            return {p.name.removeprefix(prefix): p.read_bytes() for p in self.output.glob(prefix + "*")}
+
+        serial = outputs("serial_")
+        self.assertEqual(len(serial), 15)
+        for prefix in ("parallel_", "resumed_", "cached_", "budgeted_"):
+            self.assertEqual(outputs(prefix), serial)
+        self.assertEqual(self.table("resumed_AlleleReads_singleSNPs.txt"), [
+            ["", "z.gzip", "a.plain", "e.empty"], ["L1_1", "5,0", "0,3", "0,0"],
+        ])
+
+        reordered = "Sample\tPath\na.plain\tinvalid.fq\nz.gzip\tvalid.fq.gz\ne.empty\tempty.fq\n"
+        result = self.count(panel, reordered, *options, *checkpoint, "--prefix", "reordered_")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Reused 3 of 3 sample checkpoints", result.stdout)
+        self.assertEqual(self.table("reordered_AlleleReads_singleSNPs.txt"), [
+            ["", "a.plain", "z.gzip", "e.empty"], ["L1_1", "0,3", "5,0", "0,0"],
+        ])
+
+    def test_counter_checkpoint_fingerprints_fastq_panel_and_settings(self):
+        panel = "L1\t2\t1\tC\tA\tCCCCCG\tCCCCCC\tAAAA\n"
+        cache = self.directory / "checkpoints"
+        samples = "s.fq\n"
+        self.write("s.fq", fastq("AAAACCCCCC"))
+        path = self.directory / "s.fq"
+
+        def cached_counts(prefix, hits, counts, current_panel=panel, options=()):
+            result = self.count(current_panel, samples, "--checkpointDir", cache,
+                                "--prefix", prefix, *options)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"Reused {hits} of 1 sample checkpoints", result.stdout)
+            self.assertEqual(self.table(prefix + "AlleleReads_singleSNPs.txt")[1], ["L1_1", counts])
+
+        cached_counts("first_", 0, "1,0")
+        stamp = path.stat()
+        self.write("s.fq", fastq("AAAACCCCCG"))
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        cached_counts("new_reads_", 0, "0,1")
+        cached_counts("new_order_", 0, "1,0", options=("--alleleOrder", "original"))
+        cached_counts("new_panel_", 0, "1,0", current_panel="L1\t2\t1\tA\tC\tCCCCCG\tCCCCCC\tAAAA\n")
+        cached_counts("reused_", 1, "0,1", options=("--i", "auto"))
+
+    def test_counter_rejects_damaged_checkpoint(self):
+        panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+        self.write("s.fq", fastq("AAAACCCCCC"))
+        cache = self.directory / "checkpoints"
+        result = self.count(panel, "s.fq\n", "--checkpointDir", cache, "--prefix", "initial_")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        next(cache.glob("sample-*/counts.json")).write_text("0\n{}\n")
+        result = self.count(panel, "s.fq\n", "--checkpointDir", cache, "--prefix", "damaged_")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Damaged sample counts", result.stderr)
+        self.assertEqual(list(self.output.glob("damaged_*")), [])
+
     def test_counter_rejects_duplicate_and_truncated_inputs(self):
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
         self.write("s.fq", fastq("AAAACCCCCC") + "@bad\nAAAA\n")
@@ -279,16 +368,19 @@ class ReadTests(unittest.TestCase):
             "mixture\tNA\tB\t002\nmixture\tNA\tA\tS-a.1\n",
         )
         run_dir = self.output / "run 1"
+        cache = self.directory / "count checkpoints"
         command = [
             "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", run_dir, "--panel", "run panel.tsv",
             "--samples", "sample manifest.tsv", "--in-dir", inputs, "--mode", "both",
-            "--batch-size", "1", "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
+            "--batch-size", "1", "--workers", "3", "--sequence-budget", "2", "--checkpoint-dir", cache, "--retries", "1",
+            "--correct-reads", "--genepop", "--rubias", "--metadata", "metadata.tsv",
             "--duplicates", "--min-match", "0", "--min-common", "1",
             "--plots", "--qc-report", "--call-diagnostics",
         ]
         result = subprocess.run(command, cwd=self.directory, capture_output=True, text=True,
                                 env={**os.environ, "TZ": ""})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Reused 0 of 2 sample checkpoints", result.stdout)
         self.assertNotIn("timedatectl", result.stderr)
         self.assertEqual(
             (run_dir / "polyGenResults_singleSNPs.txt").read_text(),
@@ -300,6 +392,10 @@ class ReadTests(unittest.TestCase):
         self.assertIn("mixture\tNA\tB\t002\tC\tC", rubias)
         self.assertIn("p_thresh\t0.05", (run_dir / "run.tsv").read_text())
         self.assertIn("batch_size\t1", (run_dir / "run.tsv").read_text())
+        self.assertIn("workers\t3", (run_dir / "run.tsv").read_text())
+        self.assertIn("sequence_budget\t2", (run_dir / "run.tsv").read_text())
+        self.assertIn(f"checkpoint_dir\t{cache}", (run_dir / "run.tsv").read_text())
+        self.assertIn("retries\t1", (run_dir / "run.tsv").read_text())
         self.assertIn("sample.a.fq", (run_dir / "inputs.tsv").read_text())
         self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())

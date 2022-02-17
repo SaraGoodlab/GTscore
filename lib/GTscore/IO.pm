@@ -8,7 +8,7 @@ use File::Spec;
 use File::Temp qw(tempdir);
 use IO::Uncompress::Gunzip qw($GunzipError);
 
-our @EXPORT_OK = qw(read_fastq open_input read_line validate_id sample_files
+our @EXPORT_OK = qw(read_fastq fastq_format open_input read_line validate_id sample_files
                     stage_directory publish_outputs output_handle close_output);
 
 sub validate_id {
@@ -30,10 +30,16 @@ sub read_line {
     return $line;
 }
 
+sub fastq_format {
+    my ($path, $format) = @_;
+    die "Input format must be fq, fastqgz or auto\n" unless $format =~ /\A(?:fq|fastqgz|auto)\z/;
+    return $format if $format ne 'auto';
+    return $path =~ /\.gz\z/i ? 'fastqgz' : 'fq';
+}
+
 sub read_fastq {
     my ($path, $format, $consume) = @_;
-    die "Input format must be fq, fastqgz or auto\n" unless $format =~ /\A(?:fq|fastqgz|auto)\z/;
-    my $gzip = $format eq 'fastqgz' || ($format eq 'auto' && $path =~ /\.gz\z/i);
+    my $gzip = fastq_format($path, $format) eq 'fastqgz';
     my $fh = $gzip
         ? IO::Uncompress::Gunzip->new($path, MultiStream => 1, Strict => 1, Transparent => 0)
         : open_input($path);

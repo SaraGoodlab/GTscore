@@ -32,6 +32,39 @@ memory and can repeat probe matching for sequences that appear in
 several batches. Optional read listings use temporary disk space to
 merge batches and preserve one sorted row per sequence.
 
+### Parallel and resumable counting
+
+``` bash
+Rscript /path/to/GTscore/GTscore_pipeline.R \
+  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --out-dir results --mode both --workers 4 --sequence-budget 100000 \
+  --checkpoint-dir count-checkpoints --retries 1
+```
+
+`--workers` sets the maximum number of samples counted concurrently and
+defaults to one. Multiple workers require a Perl build with `fork`
+support. Each worker can buffer up to `--batch-size` distinct sequences,
+in addition to its panel and count data. `--sequence-budget` caps the
+combined number of buffered distinct sequences by reducing the worker
+count or shrinking the batch if needed. Actual memory use also depends
+on read lengths and the panel. Finished results merge in manifest order
+regardless of when workers finish.
+
+`--checkpoint-dir` saves one checkpoint per completed sample. Keep it
+outside the results directory. After an interruption or failure, rerun
+the command with the same checkpoint directory and a new or absent
+results directory. The counter verifies FASTQ content and reuses
+checkpoints when the sample ID, panel, input format, counting settings,
+and counter implementation match. It prints how many checkpoints it
+reused. `--retries` allows additional attempts for a sample that reports
+a counting error during a run and defaults to zero.
+
+The standalone Perl counter uses `--workers`, `--sequenceBudget`,
+`--checkpointDir`, and `--retries`. Checkpoints also retain any
+requested per-sample read listings. Use a separate checkpoint directory
+to manage disk usage independently of the final outputs. It retains
+older checkpoints when inputs or counting settings change.
+
 To start from a pair of existing count tables, pass `--locus-table` and
 `--allele-reads`, and select either `--mode singleSNPs` or
 `--mode haplotypes`. Call settings are available as `--p-thresh` and

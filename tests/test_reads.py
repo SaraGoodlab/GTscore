@@ -1,8 +1,10 @@
 import csv
 import gzip
 import os
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -243,6 +245,46 @@ class ReadTests(unittest.TestCase):
         cached_counts("new_order_", 0, "1,0", options=("--alleleOrder", "original"))
         cached_counts("new_panel_", 0, "1,0", current_panel="L1\t2\t1\tA\tC\tCCCCCG\tCCCCCC\tAAAA\n")
         cached_counts("reused_", 1, "0,1", options=("--i", "auto"))
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX process signals")
+    def test_counter_termination_keeps_completed_checkpoints(self):
+        panel = "Locus\tPloidy\tSNPpos\tAllele1\tAllele2\tProbe1\tProbe2\tPrimer\n"
+        self.write("panel.tsv", panel + "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n")
+        self.write("samples.tsv", "quick.fq\nslow.fq.gz\n")
+        self.write("quick.fq", fastq("AAAACCCCCC"))
+        slow = self.directory / "slow.fq.gz"
+        block = fastq("AAAACCCCCG" + "T" * 140).encode() * 10000
+        with gzip.open(slow, "wb", compresslevel=1) as handle:
+            for _ in range(200):
+                handle.write(block)
+        cache = self.directory / "checkpoints"
+        arguments = ["-p", "panel.tsv", "--files", "samples.tsv", "--workers", "2",
+                     "--i", "auto", "--checkpointDir", cache]
+        command = ["perl", ROOT / "AmpliconReadCounter.pl", *arguments, "--outDir", self.output]
+        with subprocess.Popen(command, cwd=self.directory, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True) as run:
+            try:
+                deadline = time.monotonic() + 10
+                while not (list(cache.glob("sample-*")) and list(cache.glob(".partial-*"))):
+                    self.assertIsNone(run.poll())
+                    self.assertLess(time.monotonic(), deadline, "sample checkpoint was never published")
+                    time.sleep(0.02)
+                run.terminate()
+                stdout, stderr = run.communicate(timeout=5)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("Counting interrupted by SIGTERM", stderr, stdout + stderr)
+            finally:
+                if run.returncode is None:
+                    os.killpg(run.pid, signal.SIGKILL)
+                    run.communicate()
+
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(len(list(cache.glob("sample-*"))), 1)
+        slow.write_bytes(gzip.compress(fastq("AAAACCCCCG").encode()))
+        result = self.run_perl("AmpliconReadCounter.pl", *arguments)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Reused 1 of 2 sample checkpoints", result.stdout)
+        self.assertEqual(self.table("AlleleReads_singleSNPs.txt")[1], ["L1_1", "1,0", "0,1"])
 
     def test_counter_rejects_damaged_checkpoint(self):
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"

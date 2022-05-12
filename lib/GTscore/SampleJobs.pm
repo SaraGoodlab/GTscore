@@ -110,7 +110,12 @@ sub run_sample_jobs {
         my %running;
         my $next = 0;
         my $interrupted;
-        local $SIG{INT} = local $SIG{TERM} = sub { $interrupted = shift };
+        my $controller = $$;
+        local $SIG{INT} = local $SIG{TERM} = sub {
+            $interrupted = shift;
+            # wait can restart after a signal, so wake it by stopping the workers.
+            kill 'TERM', keys %running if $$ == $controller && %running;
+        };
         my $ok = eval {
             while (!$interrupted && ($next < @$samples || %running)) {
                 while (!$interrupted && $next < @$samples && keys(%running) < $workers) {

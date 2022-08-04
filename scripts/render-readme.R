@@ -9,7 +9,8 @@ render_readme <- function(repository, output) {
 
   inputs <- c("README.Rmd", "GTscore.R", "LocusTable_singleSNPs.txt",
               "AlleleReads_singleSNPs.txt", "GTscore_individualSummary.txt")
-  guides <- c("DEPENDENCIES.md", "GTScoreDocumentation V1.3.docx", "renv.lock", "docs/renv.lock")
+  guides <- c("MANUAL.md", "DEPENDENCIES.md", "GTScoreDocumentation V1.3.docx",
+              "renv.lock", "docs/renv.lock")
   figures <- file.path("docs", "figures", list.files(file.path(repository, "docs", "figures")))
   copy_files <- function(paths, from, to) {
     for (path in paths) {

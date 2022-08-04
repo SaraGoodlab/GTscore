@@ -149,8 +149,10 @@ also pass `diagnostics_file = "calls.tsv"` to `polyGen()` in R.
 single possible genotype. The gap can be `Inf` when several candidates
 were considered and exactly one had a finite likelihood.
 
-The [Word manual](GTScoreDocumentation%20V1.3.docx) covers the
-individual commands and optional diagnostics.
+For input formats, command examples, output definitions, and
+troubleshooting, see the [fork manual](MANUAL.md). The [original Word
+manual](GTScoreDocumentation%20V1.3.docx) describes the original
+release.
 
 ## About the data
 

@@ -1,0 +1,93 @@
+Bootstrap: docker
+From: rocker/r-ver@sha256:20ede1f846d2423b483b1019a499cc0f8c1d15192f47812c92d0900af4029039
+
+%labels
+    org.opencontainers.image.title GTscore
+    org.opencontainers.image.source https://github.com/SaraGoodlab/GTscore
+    org.opencontainers.image.description GTscore amplicon counting and genotyping pipeline
+
+%files
+    GTscore_pipeline.R /opt/gtscore/GTscore_pipeline.R
+    GTscore.R /opt/gtscore/GTscore.R
+    GTscore_report.R /opt/gtscore/GTscore_report.R
+    AmpliconReadCounter.pl /opt/gtscore/AmpliconReadCounter.pl
+    DemultiplexGTseq.pl /opt/gtscore/DemultiplexGTseq.pl
+    matchReads.pl /opt/gtscore/matchReads.pl
+    seqMismatchPositions.pl /opt/gtscore/seqMismatchPositions.pl
+    lib /opt/gtscore/lib
+    renv.lock /opt/gtscore/renv.lock
+
+%post
+    set -eu
+    umask 022
+    export DEBIAN_FRONTEND=noninteractive
+    build_dir=$(mktemp -d)
+    trap 'rm -rf "$build_dir"' EXIT
+
+    # Install Perl from a fixed Ubuntu 22.04 archive snapshot.
+    ubuntu_snapshot=https://snapshot.ubuntu.com/ubuntu/20260701T000000Z
+    apt_sources=$build_dir/snapshot.list
+    for suite in jammy jammy-updates jammy-security; do
+        printf 'deb [check-valid-until=no] %s %s main\n' "$ubuntu_snapshot" "$suite"
+    done > "$apt_sources"
+    apt-get -o "Dir::Etc::sourcelist=$apt_sources" -o Dir::Etc::sourceparts=- \
+        -o APT::Update::Error-Mode=any update
+    apt-get -o "Dir::Etc::sourcelist=$apt_sources" -o Dir::Etc::sourceparts=- \
+        install -y --no-install-recommends perl
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
+
+    export R_LIBS_SITE=/opt/gtscore/r-library
+    export R_LIBS_USER=$R_LIBS_SITE
+    export RENV_CONFIG_CACHE_ENABLED=FALSE
+    export RENV_CONFIG_PPM_ENABLED=FALSE
+    export RENV_PATHS_ROOT="$build_dir/renv"
+    mkdir -p "$R_LIBS_SITE"
+    cd /opt/gtscore
+    Rscript --vanilla -e '
+        options(repos = c(CRAN = "https://cloud.r-project.org"), pkgType = "source")
+        install.packages("https://cran.r-project.org/src/contrib/Archive/renv/renv_1.2.3.tar.gz",
+                         lib = Sys.getenv("R_LIBS_SITE"), repos = NULL, type = "source")
+        renv::restore(lockfile = "renv.lock", library = Sys.getenv("R_LIBS_SITE"), prompt = FALSE)
+    '
+
+%environment
+    export R_LIBS_SITE=/opt/gtscore/r-library
+    export R_LIBS_USER=$R_LIBS_SITE
+    export LC_ALL=C.UTF-8
+    export TZ=UTC
+    export OPENBLAS_NUM_THREADS=1
+
+%runscript
+    exec Rscript --vanilla /opt/gtscore/GTscore_pipeline.R "$@"
+
+%test
+    set -eu
+    Rscript --vanilla -e '
+        lock <- renv::lockfile_read("/opt/gtscore/renv.lock")
+        stopifnot(getRversion() == lock$R$Version, capabilities("jpeg"))
+        for (spec in lock$Packages) {
+            if (packageVersion(spec$Package) != spec$Version) stop("Version mismatch for ", spec$Package)
+        }
+    '
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cd "$work"
+    printf 'Locus\tPloidy\tSNPpos\tAllele1\tAllele2\tProbe1\tProbe2\tPrimer\nL1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n' > panel.tsv
+    printf 'Sample\tPath\nA\ta.fq.gz\nC\tc.fq\n' > samples.tsv
+    for read in $(seq 20); do
+        printf '@read%s\nAAAACCCCCC\n+\nIIIIIIIIII\n' "$read" >> a.fq
+        printf '@read%s\nAAAACCCCCG\n+\nIIIIIIIIII\n' "$read" >> c.fq
+    done
+    gzip a.fq
+    Rscript --vanilla /opt/gtscore/GTscore_pipeline.R --panel panel.tsv --samples samples.tsv \
+        --out-dir results --mode both --workers 2 --checkpoint-dir checkpoints \
+        --qc-report --call-diagnostics
+    printf '\tA\tC\nL1_1\tA,A\tC,C\n' | cmp - results/polyGenResults_singleSNPs.txt
+    test -s results/QC_report.html
+    test -s results/callDiagnostics_haplotypes.tsv
+
+%help
+    Run the GTscore FASTQ-to-genotype or count-table pipeline.
+    Use apptainer run GTscore.sif --help for pipeline options.
+    Run apptainer test GTscore.sif to check dependency versions and exercise the pipeline.

@@ -12,6 +12,28 @@ export R_LIBS_USER="$PWD/.deps"
 Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
 ```
 
+## Run in a container
+
+Build `GTscore.def` from the repository root on an x86-64 Linux builder with Apptainer or SingularityCE. It copies the current checkout’s runtime code and pins the Rocker R 4.3.3 base image by digest, the Ubuntu archive snapshot used to install Perl, and the R packages listed in `renv.lock`. The build downloads these dependencies. The resulting image runs the core workflow, including parallel counting, reports, and exports. The optional multiple-sequence alignment and workbook tools use the dependencies in the next section.
+
+```bash
+apptainer build --fakeroot GTscore.sif GTscore.def
+apptainer test --cleanenv GTscore.sif
+sha256sum GTscore.sif > GTscore.sif.sha256
+```
+
+Use `singularity` in place of `apptainer` on SingularityCE. The build requires a site that supports fakeroot or an administrator-provided build environment. The test checks the R package versions and runs counting and genotype calling on a small mixed plain and gzip FASTQ dataset.
+
+Run from the directory containing `panel.tsv`, `samples.tsv`, and `reads/`, with `GTscore.sif` either there or available by absolute path. The bind mount makes inputs and outputs available at `/work` inside the image. Resolve manifest paths within that mount or add binds for other input directories.
+
+```bash
+apptainer run --cleanenv --bind "$PWD:/work" --pwd /work GTscore.sif \
+  --panel panel.tsv --samples samples.tsv --in-dir reads \
+  --out-dir results --workers 4 --checkpoint-dir count-checkpoints --qc-report
+```
+
+Use `apptainer run GTscore.sif --help` for pipeline options. Keep the built SIF and its checksum with the run metadata to reuse the same environment across runs.
+
 ## Optional diagnostics
 
 Multiple-sequence alignment uses the Bioconductor packages Biostrings and msa. Use the Bioconductor release for your R version. The CI configuration uses release 3.18 with R 4.3.3. Workbook generation also requires the Perl module Excel::Writer::XLSX. On Debian and Ubuntu it is available as `libexcel-writer-xlsx-perl`. Pass `xlsx = FALSE` to `alignMatchedSeqs()` to produce FASTA and TSV output without the workbook. [Bioconductor msa](https://bioconductor.org/packages/msa/)

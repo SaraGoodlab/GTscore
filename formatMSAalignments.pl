@@ -1,180 +1,91 @@
-#/usr/bin/perl -w
+#!/usr/bin/env perl
 use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
 use Excel::Writer::XLSX;
-use Excel::Writer::XLSX::Utility;
+use Excel::Writer::XLSX::Utility qw(xl_rowcol_to_cell);
+use GTscore::IO qw(open_input read_line);
 
-#--------------------------------------------------------------------------------
-#formatMSAalignments.pl
-#
-#Input:
-#	Input consists of the MSA alignments produced by the alignMatchedSeqs function
-#	in GTscore.R.  
-#
-#Usage:
-#	This script is automatically called by alignMatchedSeqs in GTscore
-#
-#Garrett McKinney
-#University of Washington
-#gjmckinn@uw.edu
-#	6/30/2018
-#--------------------------------------------------------------------------------
-
-my $alignmentFile = $ARGV[0];
+# Format the alignment TSV from alignMatchedSeqs() as a workbook.
+# Original script by Garrett McKinney, University of Washington, 2018.
+my ($alignment_file, $excel_file) = @ARGV;
 die "Usage: perl formatMSAalignments.pl alignment.tsv [output.xlsx]\n"
-    unless defined($alignmentFile) && -f $alignmentFile;
-my $excelFile = $ARGV[1];
-if (!defined $excelFile) {
-    $excelFile = $alignmentFile;
-    $excelFile =~ s/\.[^\/\\.]+\z//;
-    $excelFile .= ".xlsx";
+    unless defined($alignment_file) && -f $alignment_file;
+if (!defined $excel_file) {
+    $excel_file = $alignment_file;
+    $excel_file =~ s/\.[^\/\\.]+\z//;
+    $excel_file .= ".xlsx";
 }
 
-my $workbook = Excel::Writer::XLSX->new($excelFile) or die "Cannot write $excelFile\n";
-my$worksheet=$workbook->add_worksheet();
-my$format = $workbook->add_format();
-$format->set_align( 'center' );
-
-
-#open file and write to excel
-open(ALIGNED,"<",$alignmentFile)||die "cannot open $alignmentFile:$!";
-my$header=<ALIGNED>;
-my@seqs;
-my@seqs2;
-my$maxColumns=0;
-my$Nrows=0;
-while(my$line=<ALIGNED>){
-	$Nrows++;
-	chomp $line;
-	my($ID,$seq)=split "\t", $line;
-	my@bases=split "", $seq;
-	if((scalar@bases+1)>$maxColumns){
-		$maxColumns=(scalar@bases+1);
-	}
-	if($line=~/^\w/){
-		push@seqs, $line;
-	}else{
-		push@seqs2, $line;
-	}
+my $alignment = open_input($alignment_file);
+read_line($alignment); # Skip the column header.
+my (@sequences, @other_rows);
+my $columns = 0;
+while (defined(my $line = read_line($alignment))) {
+    my ($label, $sequence) = split "\t", $line;
+    my $width = length($sequence // '') + 1;
+    $columns = $width if $width > $columns;
+    my $rows = $line =~ /^\w/ ? \@sequences : \@other_rows;
+    push @$rows, [$label, $sequence];
 }
-push@seqs, @seqs2;
+close $alignment or die "Cannot close $alignment_file: $!\n";
+push @sequences, @other_rows;
 
-#add formula to generate consensus sequence with IUB codes underneath aligned sequences
-my$rowNum=0;
-#my$maxRow=($Nrows+1);
-$worksheet->write($rowNum, 0, "Consensus");
-foreach my$i (1..$maxColumns-1){
-	#get rows/columns in excel notation for formula range
-	my$minRow=xl_rowcol_to_cell(1,$i);
-	my$maxRow=xl_rowcol_to_cell($Nrows,$i);
-	my$massiveFormula='IF(COUNTIF('.$minRow.':'.$maxRow.',"-")>0,"-",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"N",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0),"V",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"H",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"D",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"B",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"W",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0),"S",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0),"M",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"K",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"Y",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0),"R",IF(COUNTIF('.$minRow.':'.$maxRow.',"T")>0,"T",IF(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,"G",IF(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,"C",IF(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,"A",0))))))))))))))))';
-	$worksheet->write_formula($rowNum, $i, $massiveFormula)
-}
-$rowNum++;
+my $workbook = Excel::Writer::XLSX->new($excel_file) or die "Cannot write $excel_file\n";
+my $worksheet = $workbook->add_worksheet();
+my $centered = $workbook->add_format();
+$centered->set_align('center');
 
-
-#my$rowNum=0;
-#my$rowNum=1;
-#my$maxColumns=0;
-#while(my$line=<ALIGNED>){
-foreach my$line (@seqs){
-	chomp $line;
-	my($counts,$bases)=split "\t", $line;
-	$worksheet->write($rowNum, 0, $counts);
-	#replace - in probe sequence alignments with empty spaces so it isn't confused with indel
-	if($counts=~/^probe/){
-		$bases=~s/-/ /g;
-	}
-	my@bases=split "", $bases;
-	##get number of columns
-	#my$baseColNum=scalar@bases+1;
-	#if($rowNum==0){
-	#	$maxColumns=$baseColNum;
-	#}elsif($baseColNum>$maxColumns){
-	#	$maxColumns=$baseColNum;
-	#}
-	#write bases to file
-	foreach my$i (0..$#bases){
-		my$colNum=$i+1;
-		$worksheet->write($rowNum, $colNum, $bases[$i],$format); 
-	}
-	$rowNum++;
+# The workbook computes the consensus in Excel so it updates after edits.
+my @consensus = (
+    ['-', '-'], ['N', 'ACGT'], ['V', 'ACG'], ['H', 'ACT'], ['D', 'AGT'], ['B', 'CGT'],
+    ['W', 'AT'], ['S', 'GC'], ['M', 'AC'], ['K', 'GT'], ['Y', 'CT'], ['R', 'AG'],
+    ['T', 'T'], ['G', 'G'], ['C', 'C'], ['A', 'A'],
+);
+$worksheet->write(0, 0, 'Consensus');
+for my $column (1 .. $columns - 1) {
+    my $first = xl_rowcol_to_cell(1, $column);
+    my $last = xl_rowcol_to_cell(scalar @sequences, $column);
+    my %present = map { $_ => qq(COUNTIF($first:$last,"$_")>0) } qw(A C G T -);
+    my $formula = '0';
+    for my $rule (reverse @consensus) {
+        my ($code, $bases) = @$rule;
+        my @checks = map { $present{$_} } split '', $bases;
+        my $condition = @checks == 1 ? $checks[0] : 'AND(' . join(',', @checks) . ')';
+        $formula = qq(IF($condition,"$code",$formula));
+    }
+    $worksheet->write_formula(0, $column, $formula);
 }
 
+my $row = 1;
+for my $entry (@sequences) {
+    my ($label, $sequence) = @$entry;
+    $worksheet->write($row, 0, $label);
+    # Leave gaps in probe alignments blank to distinguish them from read indels.
+    $sequence =~ tr/-/ / if defined($label) && $label =~ /^probe/;
+    my @bases = split '', $sequence // '';
+    for my $i (0 .. $#bases) {
+        $worksheet->write($row, $i + 1, $bases[$i], $centered);
+    }
+    ++$row;
+}
 
-#set narrower width for columns with bases
-$worksheet->set_column( 1, $maxColumns, 2 );
-#center bases in columns
+$worksheet->set_column(1, $columns, 2);
+for my $style (
+    ['A', '#C6EFCE', '#006100'],
+    ['C', '#00B0F0', '#0F243E'],
+    ['G', '#FFC7CE', '#9C0006'],
+    ['T', '#FFEB9C', '#9C6500'],
+    ['-', '#F2F2F2'],
+) {
+    my ($base, $background, $foreground) = @$style;
+    my %colors = (bg_color => $background);
+    $colors{color} = $foreground if defined $foreground;
+    $worksheet->conditional_formatting(0, 1, $row, $columns, {
+        type => 'text', criteria => 'containing',
+        value => $base, format => $workbook->add_format(%colors),
+    });
+}
 
-##add formula to generate consensus sequence with IUB codes underneath aligned sequences
-#$worksheet->write($rowNum, 0, "Consensus");
-#foreach my$i (1..$maxColumns-1){
-#	#get rows/columns in excel notation for formula range
-#	my$minRow=xl_rowcol_to_cell(0,$i);
-#	my$maxRow=xl_rowcol_to_cell($rowNum-1,$i);
-#	my$massiveFormula='IF(COUNTIF('.$minRow.':'.$maxRow.',"-")>0,"-",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"N",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0),"V",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"H",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"D",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"B",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"W",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0),"S",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"C")>0),"M",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"K",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,COUNTIF('.$minRow.':'.$maxRow.',"T")>0),"Y",IF(AND(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,COUNTIF('.$minRow.':'.$maxRow.',"G")>0),"R",IF(COUNTIF('.$minRow.':'.$maxRow.',"T")>0,"T",IF(COUNTIF('.$minRow.':'.$maxRow.',"G")>0,"G",IF(COUNTIF('.$minRow.':'.$maxRow.',"C")>0,"C",IF(COUNTIF('.$minRow.':'.$maxRow.',"A")>0,"A",0))))))))))))))))';
-#	$worksheet->write_formula($rowNum, $i, $massiveFormula)
-#}
-
-#create format for each DNA bases
-my$Aformat=$workbook->add_format(
-	bg_color => '#C6EFCE',
-	color    => '#006100');
-my$Cformat=$workbook->add_format(
-	bg_color => '#00B0F0',
-	color    => '#0F243E');
-my$Gformat=$workbook->add_format(
-	bg_color => '#FFC7CE',
-	color    => '#9C0006');
-my$Tformat=$workbook->add_format(
-	bg_color => '#FFEB9C',
-	color    => '#9C6500');
-my$indelFormat=$workbook->add_format(
-	bg_color => '#F2F2F2');
-
-#write conditional formats to cover the dataset for each base, get dimensions from intput file
-$worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
-	{
-		type		=> 'text',
-		criteria	=> 'containing',
-		value		=> 'A',
-		format		=> $Aformat,
-	}
-);
-
-$worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
-	{
-		type		=> 'text',
-		criteria	=> 'containing',
-		value		=> "C",
-		format		=> $Cformat,
-	}
-);
-
-$worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
-	{
-		type		=> 'text',
-		criteria	=> 'containing',
-		value		=> "G",
-		format		=> $Gformat,
-	}
-);
-
-$worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
-	{
-		type		=> 'text',
-		criteria	=> 'containing',
-		value		=> "T",
-		format		=> $Tformat,
-	}
-);
-
-$worksheet->conditional_formatting( 0,1,$rowNum,$maxColumns,
-	{
-		type		=> 'text',
-		criteria	=> 'containing',
-		value		=> "-",
-		format		=> $indelFormat,
-	}
-);
-
-$workbook->close() or die "Cannot finish writing $excelFile\n";
+$workbook->close() or die "Cannot finish writing $excel_file\n";

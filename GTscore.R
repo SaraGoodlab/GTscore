@@ -420,12 +420,12 @@ gt_ratio <- function(numerator, denominator) {
 }
 
 gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
-  calls <- gt_grid(genotypes, "genotypes")
   if (is.null(locusTable)) {
+    calls <- gt_grid(genotypes, "genotypes")
     loci <- data.frame(Locus_ID = as.character(rownames(calls)))
   } else {
     loci <- gt_loci(locusTable)
-    calls <- gt_align_grid(calls, loci, "genotypes")
+    calls <- gt_align_grid(genotypes, loci, "genotypes")
   }
   samples <- as.character(colnames(calls))
   reads <- gt_count_view(loci, alleleReads, "alleleReads", samples)

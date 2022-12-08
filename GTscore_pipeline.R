@@ -52,20 +52,24 @@ gt_pipeline_options <- function(args) {
   options
 }
 
-gt_pipeline_fastqs <- function(manifest, input_dir) {
-  lines <- readLines(manifest, warn = FALSE)
-  lines <- lines[nzchar(lines)]
-  if (length(lines) && tolower(lines[1]) == "sample\tpath") lines <- lines[-1]
-  entries <- strsplit(lines, "\t", fixed = TRUE)
-  if (!length(entries) || any(!lengths(entries) %in% c(1L, 2L))) {
-    stop("Expected one FASTQ path or Sample and Path per line in ", manifest, call. = FALSE)
-  }
-  paths <- vapply(entries, function(fields) fields[length(fields)], character(1))
-  if (nzchar(input_dir)) {
-    relative <- !grepl("^(/|[A-Za-z]:[/\\\\]|\\\\)", paths)
-    paths[relative] <- file.path(input_dir, paths[relative])
-  }
-  paths
+gt_pipeline_fastqs <- function(script_dir, manifest, input_dir) {
+  output <- tempfile()
+  on.exit(unlink(output))
+  # Use the same manifest and path rules for provenance and counting. NUL preserves path bytes.
+  list_paths <- r"(
+    my @samples = sample_files(@ARGV);
+    binmode STDOUT, ':raw' or die $!;
+    print join("\0", scalar @samples, map { $_->[1] } @samples), "\0" or die $!;
+    close STDOUT or die $!;
+  )"
+  arguments <- c("-I", file.path(script_dir, "lib"), "-MGTscore::IO=sample_files",
+                 "-e", list_paths, "--", manifest, input_dir)
+  status <- system2("perl", shQuote(arguments), stdout = output)
+  if (!identical(status, 0L)) stop("Cannot read sample manifest ", manifest, call. = FALSE)
+  paths <- file(output, open = "rb")
+  on.exit(close(paths), add = TRUE, after = FALSE)
+  sample_count <- as.integer(readBin(paths, "character", n = 1L))
+  readBin(paths, "character", n = sample_count)
 }
 
 gt_pipeline_directory_path <- function(path) {
@@ -163,7 +167,7 @@ gt_pipeline <- function(args, script_dir) {
   if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
   on.exit(unlink(stage, recursive = TRUE))
 
-  paths <- if (raw) c(options$panel, options$samples, gt_pipeline_fastqs(options$samples, options$in_dir)) else {
+  paths <- if (raw) c(options$panel, options$samples, gt_pipeline_fastqs(script_dir, options$samples, options$in_dir)) else {
     c(options$locus_table, options$allele_reads)
   }
   if (nzchar(options$metadata)) paths <- c(paths, options$metadata)

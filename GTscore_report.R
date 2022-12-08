@@ -104,7 +104,8 @@ gt_report_read_assignment <- function(handle, summary, samples) {
   off_target <- count_column("Off-target Reads")
   primer_only <- count_column("Primer Only Reads")
   probe <- count_column("Primer Probe Reads")
-  ambiguous <- if ("Ambiguous Reads" %in% names(data)) count_column("Ambiguous Reads") else {
+  has_ambiguity_counts <- "Ambiguous Reads" %in% names(data)
+  ambiguous <- if (has_ambiguity_counts) count_column("Ambiguous Reads") else {
     rep(NA_real_, length(samples))
   }
   writeLines(c('<dl class="cards">',
@@ -115,7 +116,7 @@ gt_report_read_assignment <- function(handle, summary, samples) {
   if (anyNA(rows)) {
     writeLines("<p>Samples missing from the read summary have blank read counts.</p>", handle)
   }
-  if (!"Ambiguous Reads" %in% names(data)) {
+  if (!has_ambiguity_counts) {
     writeLines("<p>This read summary predates the ambiguous-read count.</p>", handle)
   }
   display <- data.frame(Sample = samples, "Total reads" = gt_report_number(total),

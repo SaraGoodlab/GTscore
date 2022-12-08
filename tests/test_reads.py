@@ -401,9 +401,11 @@ class ReadTests(unittest.TestCase):
         )
         inputs = self.directory / "read files"
         inputs.mkdir()
+        # A leading backslash is a relative filename on POSIX.
+        second_fastq = "\\sample.b.fq" if os.name == "posix" else "sample.b.fq"
         (inputs / "sample.a.fq").write_text(fastq("AAAACCCCCC") * 20 + fastq("AAAACCCCCCTCCCCCG"))
-        (inputs / "sample.b.fq").write_text(fastq("AAAACCCCCG") * 20)
-        self.write("sample manifest.tsv", "Sample\tPath\nS-a.1\tsample.a.fq\n002\tsample.b.fq\n")
+        (inputs / second_fastq).write_text(fastq("AAAACCCCCG") * 20)
+        self.write("sample manifest.tsv", f"Sample\tPath\nS-a.1\tsample.a.fq\n002\t{second_fastq}\n")
         self.write(
             "metadata.tsv",
             "sample_type\trepunit\tcollection\tindiv\n"
@@ -439,6 +441,7 @@ class ReadTests(unittest.TestCase):
         self.assertIn(f"checkpoint_dir\t{cache}", (run_dir / "run.tsv").read_text())
         self.assertIn("retries\t1", (run_dir / "run.tsv").read_text())
         self.assertIn("sample.a.fq", (run_dir / "inputs.tsv").read_text())
+        self.assertIn(str(inputs / second_fastq), (run_dir / "inputs.tsv").read_text())
         self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())
 

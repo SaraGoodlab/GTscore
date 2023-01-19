@@ -7,18 +7,34 @@ use GTscore::IO qw(open_input read_line validate_id);
 
 our @EXPORT_OK = qw(load_panel classify_read primer_loci haplotype_alleles);
 
+my %probe_bases = (
+    A => 'A', C => 'C', G => 'G', T => 'T',
+    R => 'AG', Y => 'CT', S => 'CG', W => 'AT', K => 'GT', M => 'AC',
+    B => 'CGT', D => 'AGT', H => 'ACT', V => 'ACG', N => 'ACGTN',
+);
+
+sub probe_atom {
+    my ($token) = @_;
+    my %bases;
+    $bases{$_} = 1 for map { split //, $probe_bases{$_} } grep { $_ ne '[' && $_ ne ']' } split //, $token;
+    my $bases = join '', sort keys %bases;
+    return length($bases) == 1 ? $bases : "[$bases]";
+}
+
 sub compile_probe {
     my ($probe, $where) = @_;
-    my @tokens;
+    my (@forward, @reverse);
     while ($probe =~ /\G(\[[ACGTRYSWKMBDHVN]+\]|[ACGTRYSWKMBDHVN])([?+*]|\{\d+(?:,\d*)?\})?/gc) {
         my ($base, $quantifier) = ($1, $2 // '');
+        push @forward, probe_atom($base) . $quantifier;
         $base =~ tr/ACGTRYSWKMBDHVN/TGCAYRSWMKVHDBN/;
-        push @tokens, $base . $quantifier;
+        push @reverse, probe_atom($base) . $quantifier;
     }
     die "Invalid probe in $where: $probe\n"
-        unless @tokens && (pos($probe) // 0) == length($probe);
-    my $reverse = join '', reverse @tokens;
-    my $pattern = eval { qr/(?:$probe)|(?:$reverse)/ };
+        unless @forward && (pos($probe) // 0) == length($probe);
+    my $forward = join '', @forward;
+    my $reverse = join '', reverse @reverse;
+    my $pattern = eval { qr/(?:$forward)|(?:$reverse)/ };
     die "Invalid or empty-matching probe in $where: $probe\n"
         if !defined($pattern) || '' =~ $pattern;
     return $pattern;

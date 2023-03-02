@@ -21,8 +21,7 @@ jobs:
       - name: Run tests
         run: |
           perl -MIO::Uncompress::Gunzip -e 'print "Perl $^V, Gunzip $IO::Uncompress::Gunzip::VERSION\n"'
-          for test in tests/test-*.R; do Rscript --vanilla "$test"; done
-          python3 tests/test_reads.py
+          bash tests/run.sh
 
   alignment:
     runs-on: ubuntu-24.04

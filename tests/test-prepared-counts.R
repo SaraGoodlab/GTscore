@@ -1,4 +1,5 @@
 source("GTscore.R")
+source("tests/helpers.R")
 
 loci <- data.frame(Locus_ID = c("L.X1_target", "L2", "L3"), ploidy = c(2, 2, 4),
                    alleles = c("AA,AAC,T", "C,G", "A,T"),
@@ -52,11 +53,8 @@ stopifnot(identical(campbellStyle(loci[biallelic, ], prepared_biallelic), campbe
 
 relabelled <- loci
 relabelled$alleles[1] <- "AAC,AA,T"
-error <- tryCatch(polyGen(relabelled, prepared), error = identity)
-stopifnot(inherits(error, "error"), grepl("Prepared allele order differs at locus L.X1_target",
-                                        conditionMessage(error), fixed = TRUE))
+expect_error(polyGen(relabelled, prepared), "Prepared allele order differs at locus L.X1_target", fixed = TRUE)
 gt_parse_counts <- parse
 invalid <- reads
 invalid["L2", "002"] <- "60"
-error <- tryCatch(prepareAlleleCounts(loci, invalid), error = identity)
-stopifnot(inherits(error, "error"), grepl("locus L2, sample 002", conditionMessage(error), fixed = TRUE))
+expect_error(prepareAlleleCounts(loci, invalid), "locus L2, sample 002", fixed = TRUE)

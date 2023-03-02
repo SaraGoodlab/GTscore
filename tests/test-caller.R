@@ -1,9 +1,6 @@
 source("GTscore.R")
 
-expect_error <- function(expr, pattern) {
-  error <- tryCatch({ force(expr); NULL }, error = identity)
-  stopifnot(inherits(error, "error"), grepl(pattern, conditionMessage(error)))
-}
+source("tests/helpers.R")
 
 loci <- data.frame(Locus_ID = c("L1", "L2"), ploidy = c(2, 2), alleles = c("A,C", "G,T"))
 reads <- matrix(c("100,0", "0,100", "0,100", "100,0"), nrow = 2,

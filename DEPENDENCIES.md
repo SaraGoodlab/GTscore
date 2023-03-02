@@ -56,8 +56,7 @@ The renderer stages the inputs in a temporary directory and publishes a new `doc
 Run the checks from the repository root. The end-to-end test generates a small two-sample FASTQ dataset and checks counting, genotype calls, QC, both export files and a rerun from the generated count tables. Python 3 is needed for the test script.
 
 ```bash
-for test in tests/test-*.R; do Rscript --vanilla "$test" || exit; done
-python3 tests/test_reads.py
+bash tests/run.sh
 ```
 
 With the optional dependencies installed, run `GTSCORE_TEST_MSA=1 Rscript --vanilla tests/test-diagnostics.R` to check alignment and workbook output.

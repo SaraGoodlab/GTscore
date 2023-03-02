@@ -1,4 +1,5 @@
 source("GTscore.R")
+source("tests/helpers.R")
 
 loci <- data.frame(Locus_ID = c("L.X1_target", "L2", "L3"), ploidy = c(2, 2, 4),
                    alleles = c("AA,AAC,T", "C,G", "A,C"))
@@ -22,8 +23,7 @@ exportGenepop(calls[3:1, ], loci, sampleWhitelist = "S2", locusWhitelist = "L.X1
 stopifnot(identical(readLines(path), c("Title Line:", "L.X1_target", "Pop", "S2,\t0202")))
 exportGenepop(calls, loci, locusWhitelist = "L2", filename = path)
 stopifnot(identical(tail(readLines(path), 2), c("S1,\t0202", "S2,\t0000")))
-error <- tryCatch(exportGenepop(calls, loci, exportParalogs = TRUE, filename = path), error = identity)
-stopifnot(inherits(error, "error"), grepl("haploid and diploid", conditionMessage(error)))
+expect_error(exportGenepop(calls, loci, exportParalogs = TRUE, filename = path), "haploid and diploid")
 stopifnot(identical(tail(readLines(path), 2), c("S1,\t0202", "S2,\t0000")))
 
 meta <- data.frame(indiv = c("S2", "S1", "extra"), collection = c("C2", "C1", "C3"),
@@ -34,8 +34,7 @@ stopifnot(identical(names(rubias), c("sample_type", "repunit", "collection", "in
                                    "L.X1_target", "L.X1_target.1", "L2", "L2.1")),
           identical(rubias$indiv, c("S1", "S2")), identical(rubias$collection, c("C1", "C2")),
           is.na(rubias$L2[2]))
-error <- tryCatch(exportRubias(calls, loci, meta[c(1, 1, 2), ], filename = path), error = identity)
-stopifnot(inherits(error, "error"), grepl("Duplicate metadata sample IDs", conditionMessage(error)))
+expect_error(exportRubias(calls, loci, meta[c(1, 1, 2), ], filename = path), "Duplicate metadata sample IDs")
 
 long_locus <- data.frame(Locus_ID = "long", ploidy = 2, alleles = paste0("H", 1:100, collapse = ","))
 long_calls <- matrix("H100,H1", 1, dimnames = list("long", "sample"))

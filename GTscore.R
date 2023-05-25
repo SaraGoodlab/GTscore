@@ -16,6 +16,10 @@ gt_check_ids <- function(ids, size, label) {
 
 gt_loci <- function(locusTable) {
   required <- c("Locus_ID", "ploidy", "alleles")
+  cached <- attr(locusTable, "gt_loci_cache", exact = TRUE)
+  if (inherits(locusTable, "gt_loci") && identical(names(locusTable), cached$columns) &&
+      identical(locusTable$Locus_ID, cached$ids) && identical(locusTable$ploidy, cached$ploidy) &&
+      identical(locusTable$alleles, cached$alleles)) return(locusTable)
   if (!is.data.frame(locusTable) || anyDuplicated(names(locusTable)) ||
       !all(required %in% names(locusTable))) {
     stop("locusTable requires unique Locus_ID, ploidy, and alleles columns", call. = FALSE)
@@ -29,14 +33,27 @@ gt_loci <- function(locusTable) {
   if (any(invalid)) {
     stop("Invalid ploidy at locus ", locusTable$Locus_ID[which(invalid)[1]], call. = FALSE)
   }
+  allele_list <- strsplit(locusTable$alleles, ",", fixed = TRUE)
   for (i in seq_len(nrow(locusTable))) {
     entries <- locusTable$alleles[i]
     if (is.na(entries) || !grepl("^[^,[:space:]]+(,[^,[:space:]]+)*$", entries) ||
-        anyDuplicated(strsplit(entries, ",", fixed = TRUE)[[1]])) {
+        anyDuplicated(allele_list[[i]])) {
       stop("Expected distinct, comma-separated alleles at locus ", locusTable$Locus_ID[i], call. = FALSE)
     }
   }
+  attr(locusTable, "gt_loci_cache") <- list(columns = names(locusTable), ids = locusTable$Locus_ID,
+                                         ploidy = locusTable$ploidy, alleles = locusTable$alleles,
+                                         allele_list = allele_list, n_alleles = lengths(allele_list))
+  class(locusTable) <- unique(c("gt_loci", class(locusTable)))
   locusTable
+}
+
+gt_locus_alleles <- function(loci) {
+  attr(loci, "gt_loci_cache", exact = TRUE)$allele_list
+}
+
+gt_locus_widths <- function(loci) {
+  attr(loci, "gt_loci_cache", exact = TRUE)$n_alleles
 }
 
 gt_grid <- function(x, label) {
@@ -101,7 +118,7 @@ gt_count_view <- function(loci, reads, label, samples = NULL) {
   if (!inherits(reads, "gt_allele_counts")) {
     aligned <- gt_align_grid(reads, loci, label, samples)
     samples <- colnames(aligned)
-    widths <- if (!is.null(loci$alleles)) lengths(strsplit(loci$alleles, ",", fixed = TRUE))
+    widths <- gt_locus_widths(loci)
     get_locus <- function(i) {
       if (is.null(widths)) {
         return(gt_parse_counts(aligned[i, ], loci$Locus_ID[i], samples))
@@ -134,7 +151,8 @@ gt_count_view <- function(loci, reads, label, samples = NULL) {
 # Each stored matrix has alleles in rows and samples in columns.
 gt_allele_counts <- function(loci, samples, values) {
   structure(list(locus_ids = loci$Locus_ID, allele_order = loci$alleles,
-                 samples = samples, values = values), class = "gt_allele_counts")
+                 samples = samples, values = values, allele_list = gt_locus_alleles(loci)),
+            class = "gt_allele_counts")
 }
 
 prepareAlleleCounts <- function(locusTable, alleleReads) {
@@ -222,7 +240,7 @@ gt_call_grid <- function(loci, reads, p_thresh, epsilon, diagnostics = NULL) {
 
   models <- new.env(parent = emptyenv())
   for (i in seq_len(nrow(loci))) {
-    alleles <- strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    alleles <- gt_locus_alleles(loci)[[i]]
     ploidy <- loci$ploidy[i]
     counts <- reads$get_locus(i)
     key <- paste(length(alleles), ploidy, sep = "/")
@@ -292,12 +310,13 @@ gt_export_selection <- function(polygenResults, locusTable, sampleWhitelist, loc
   if (!any(keep_locus) || !any(keep_sample)) {
     stop("Export requires at least one selected locus and sample", call. = FALSE)
   }
-  list(loci = loci[keep_locus, , drop = FALSE], calls = calls[keep_locus, keep_sample, drop = FALSE])
+  list(loci = loci[keep_locus, , drop = FALSE], alleles = gt_locus_alleles(loci)[keep_locus],
+       calls = calls[keep_locus, keep_sample, drop = FALSE])
 }
 
 gt_export_tokens <- function(selection, i) {
   locus <- selection$loci[i, ]
-  alleles <- strsplit(locus$alleles, ",", fixed = TRUE)[[1]]
+  alleles <- selection$alleles[[i]]
   list(alleles = alleles,
        tokens = gt_call_tokens(selection$calls[i, ], locus$Locus_ID, colnames(selection$calls),
                                alleles, locus$ploidy))
@@ -436,7 +455,7 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
   frequencies <- rep(NA_character_, nrow(calls))
 
   for (i in seq_len(nrow(calls))) {
-    alleles <- if (!is.null(locusTable)) strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    alleles <- gt_locus_alleles(loci)[[i]]
     locus <- loci$Locus_ID[i]
     tokens <- gt_call_tokens(calls[i, ], locus, samples, alleles, loci$ploidy[i])
     counts <- reads$get_locus(i)
@@ -511,7 +530,7 @@ gt_plot_inputs <- function(locusTable, alleleReads, genotypes, diploid_only) {
   genotypes <- gt_align_grid(genotypes, loci, "genotypes")
   samples <- as.character(colnames(genotypes))
   reads <- gt_count_view(loci, alleleReads, "alleleReads", samples)
-  biallelic <- lengths(strsplit(loci$alleles, ",", fixed = TRUE)) == 2L
+  biallelic <- gt_locus_widths(loci) == 2L
   if (diploid_only) biallelic <- biallelic & loci$ploidy == 2L
   selected <- which(biallelic)
   first <- second <- matrix(0, length(selected), length(samples),
@@ -751,7 +770,8 @@ gt_campbell_calls <- function(counts, alleles) {
 }
 
 gt_correction_table <- function(reads, process = gt_format_counts) {
-  alleles <- strsplit(reads$allele_order, ",", fixed = TRUE)
+  alleles <- reads$allele_list
+  if (is.null(alleles)) alleles <- strsplit(reads$allele_order, ",", fixed = TRUE)
   result <- matrix(character(), length(reads$locus_ids), length(reads$samples),
                    dimnames = list(reads$locus_ids, reads$samples))
   if (!length(result)) return(result)

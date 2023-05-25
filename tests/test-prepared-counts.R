@@ -51,9 +51,15 @@ stopifnot(identical(polyGen(loci[biallelic, ], adjusted), corrected_calls))
 stopifnot(identical(correctReads(loci[biallelic, ], prepared_biallelic), corrected))
 stopifnot(identical(campbellStyle(loci[biallelic, ], prepared_biallelic), campbell))
 
-relabelled <- loci
+relabelled <- gt_loci(loci)
 relabelled$alleles[1] <- "AAC,AA,T"
 expect_error(polyGen(relabelled, prepared), "Prepared allele order differs at locus L.X1_target", fixed = TRUE)
+bad_loci <- gt_loci(loci)
+bad_loci$ploidy[1] <- 0
+expect_error(gt_loci(bad_loci), "Invalid ploidy at locus L.X1_target", fixed = TRUE)
+bad_loci <- gt_loci(loci)
+bad_loci$Locus_ID[1] <- bad_loci$Locus_ID[2]
+expect_error(gt_loci(bad_loci), "Duplicate locusTable locus IDs", fixed = TRUE)
 gt_parse_counts <- parse
 invalid <- reads
 invalid["L2", "002"] <- "60"

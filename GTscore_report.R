@@ -180,7 +180,7 @@ gt_report_plot_data <- function(handle, kind, loci, reads, calls, biallelic) {
   view <- gt_count_view(loci, reads, "alleleReads", colnames(calls))
   for (i in which(biallelic)) {
     counts <- view$get_locus(i)
-    alleles <- strsplit(loci$alleles[i], ",", fixed = TRUE)[[1]]
+    alleles <- gt_locus_alleles(loci)[[i]]
     pure <- vapply(alleles, function(allele) paste(rep(allele, loci$ploidy[i]), collapse = ","), character(1))
     state <- ifelse(gt_called(calls[i, ]), ifelse(calls[i, ] %in% pure, 1L, 2L), 0L)
     points <- paste(paste(counts[1, ], counts[2, ], state, sep = ","), collapse = ";")
@@ -208,7 +208,7 @@ gt_report_mode <- function(handle, kind, loci, calls, reads, qc, duplicate_resul
                if (!is.null(diagnostics)) paste0('<a href="', gt_report_escape(basename(diagnostics)), '">Per-call diagnostics TSV</a>'),
                '</div>'), handle)
 
-  biallelic <- lengths(strsplit(loci$alleles, ",", fixed = TRUE)) == 2L
+  biallelic <- gt_locus_widths(loci) == 2L
   sample <- qc$sample[order(qc$sample$GenotypeRate, qc$sample$sample), , drop = FALSE]
   locus <- qc$locus[order(qc$locus$GenotypeRate, qc$locus$Locus_ID), , drop = FALSE]
   sample_index <- match(sample$sample, colnames(calls))

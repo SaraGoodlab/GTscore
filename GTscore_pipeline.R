@@ -206,7 +206,7 @@ gt_pipeline <- function(args, script_dir) {
   for (kind in modes) {
     locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
     reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
-    loci <- gt_pipeline_table(locus_path)
+    loci <- gt_loci(gt_pipeline_table(locus_path))
     reads <- prepareAlleleCounts(loci, gt_pipeline_table(reads_path, row_names = 1L))
     corrected <- options$correct_reads && kind == "singleSNPs"
     if (corrected) {

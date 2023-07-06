@@ -14,16 +14,15 @@ gt_check_ids <- function(ids, size, label) {
   }
 }
 
+GT_ALLELE_LIST <- "^[^,[:space:]]+(,[^,[:space:]]+)*$"
+
 gt_loci <- function(locusTable) {
   required <- c("Locus_ID", "ploidy", "alleles")
   cached <- attr(locusTable, "gt_loci_cache", exact = TRUE)
   if (inherits(locusTable, "gt_loci") && identical(names(locusTable), cached$columns) &&
       identical(locusTable$Locus_ID, cached$ids) && identical(locusTable$ploidy, cached$ploidy) &&
       identical(locusTable$alleles, cached$alleles)) return(locusTable)
-  if (!is.data.frame(locusTable) || anyDuplicated(names(locusTable)) ||
-      !all(required %in% names(locusTable))) {
-    stop("locusTable requires unique Locus_ID, ploidy, and alleles columns", call. = FALSE)
-  }
+  gt_required_columns(locusTable, required, "locusTable")
   locusTable$Locus_ID <- as.character(locusTable$Locus_ID)
   locusTable$alleles <- as.character(locusTable$alleles)
   gt_check_ids(locusTable$Locus_ID, nrow(locusTable), "locusTable locus IDs")
@@ -36,7 +35,7 @@ gt_loci <- function(locusTable) {
   allele_list <- strsplit(locusTable$alleles, ",", fixed = TRUE)
   for (i in seq_len(nrow(locusTable))) {
     entries <- locusTable$alleles[i]
-    if (is.na(entries) || !grepl("^[^,[:space:]]+(,[^,[:space:]]+)*$", entries) ||
+    if (is.na(entries) || !grepl(GT_ALLELE_LIST, entries) ||
         anyDuplicated(allele_list[[i]])) {
       stop("Expected distinct, comma-separated alleles at locus ", locusTable$Locus_ID[i], call. = FALSE)
     }
@@ -170,6 +169,16 @@ gt_validate_probability <- function(value, label, allow_one = TRUE) {
       value < 0 || value > 1 || (!allow_one && value == 1)) {
     interval <- if (allow_one) "[0, 1]" else "[0, 1)"
     stop(label, " must be a number in ", interval, call. = FALSE)
+  }
+}
+
+gt_validate_integer <- function(value, label, min = 1L) {
+  if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
+      value < min || value != floor(value)) {
+    requirement <- if (min == 0L) "a nonnegative integer" else if (min == 1L) "a positive integer" else {
+      paste("an integer of at least", min)
+    }
+    stop(label, " must be ", requirement, call. = FALSE)
   }
 }
 
@@ -377,10 +386,7 @@ exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
     meta <- data.frame(sample_type = NA_character_, repunit = NA_character_,
                        collection = NA_character_, indiv = samples, stringsAsFactors = FALSE)
   } else {
-    if (!is.data.frame(sampleMetaData) || anyDuplicated(names(sampleMetaData)) ||
-        !all(meta_cols %in% names(sampleMetaData))) {
-      stop("Sample metadata requires sample_type, repunit, collection and indiv columns", call. = FALSE)
-    }
+    gt_required_columns(sampleMetaData, meta_cols, "Sample metadata")
     gt_check_ids(sampleMetaData$indiv, nrow(sampleMetaData), "metadata sample IDs")
     meta <- sampleMetaData[match(samples, sampleMetaData$indiv), meta_cols, drop = FALSE]
     meta$indiv <- samples
@@ -423,7 +429,7 @@ gt_call_tokens <- function(values, locus, samples, alleles = NULL, ploidy = NULL
   values[!called] <- ""
   tokens <- strsplit(values, ",", fixed = TRUE)
   for (i in which(called)) {
-    if (!grepl("^[^,[:space:]]+(,[^,[:space:]]+)*$", values[i]) ||
+    if (!grepl(GT_ALLELE_LIST, values[i]) ||
         (!is.null(ploidy) && length(tokens[[i]]) != ploidy) ||
         (!is.null(alleles) && any(!tokens[[i]] %in% alleles))) {
       stop("Invalid genotype at locus ", locus, ", sample ", samples[i], call. = FALSE)
@@ -649,11 +655,10 @@ alignMatchedSeqs <- function(referenceSeqs = NULL, primerProbes, matchedReads, m
     gt_required_columns(referenceSeqs, c("Locus", "refSeq"), "referenceSeqs")
     gt_check_ids(referenceSeqs$Locus, nrow(referenceSeqs), "reference IDs")
   }
-  if (!is.numeric(minReads) || length(minReads) != 1L || !is.finite(minReads) || minReads < 1 ||
-      !is.numeric(maxAlignedSeqs) || length(maxAlignedSeqs) != 1L || !is.finite(maxAlignedSeqs) ||
-      maxAlignedSeqs < 1 || maxAlignedSeqs != floor(maxAlignedSeqs)) {
-    stop("minReads must be positive and maxAlignedSeqs must be a positive integer", call. = FALSE)
+  if (!is.numeric(minReads) || length(minReads) != 1L || !is.finite(minReads) || minReads < 1) {
+    stop("minReads must be positive", call. = FALSE)
   }
+  gt_validate_integer(maxAlignedSeqs, "maxAlignedSeqs")
   if (!is.numeric(matchedReads$Count) || any(!is.finite(matchedReads$Count) | matchedReads$Count < 0)) {
     stop("matchedReads must have nonnegative numeric counts", call. = FALSE)
   }
@@ -809,10 +814,7 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
     value <- get(name)
     if (!is.null(value)) gt_validate_probability(value, name)
   }
-  if (!is.numeric(blockSize) || length(blockSize) != 1L || !is.finite(blockSize) ||
-      blockSize < 1 || blockSize != floor(blockSize)) {
-    stop("blockSize must be a positive integer", call. = FALSE)
-  }
+  gt_validate_integer(blockSize, "blockSize")
 
   if (!is.null(on_pairs) && !is.function(on_pairs)) {
     stop("on_pairs must be a function", call. = FALSE)

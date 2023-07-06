@@ -110,18 +110,11 @@ gt_pipeline <- function(args, script_dir) {
   mode <- match.arg(options$mode, c("singleSNPs", "haplotypes", "both"))
   options$input_format <- match.arg(options$input_format, c("auto", "fq", "fastqgz"))
   options$allele_order <- match.arg(options$allele_order, c("alphabetical", "original"))
-  if (options$batch_size < 1 || options$batch_size != floor(options$batch_size)) {
-    stop("--batch-size requires a positive integer", call. = FALSE)
-  }
-  if (options$workers < 1 || options$workers != floor(options$workers)) {
-    stop("--workers requires a positive integer", call. = FALSE)
-  }
-  if (options$retries < 0 || options$retries != floor(options$retries)) {
-    stop("--retries requires a nonnegative integer", call. = FALSE)
-  }
-  if (options$sequence_budget < 0 || options$sequence_budget != floor(options$sequence_budget)) {
-    stop("--sequence-budget requires a nonnegative integer", call. = FALSE)
-  }
+  source(file.path(script_dir, "GTscore.R"), local = TRUE)
+  gt_validate_integer(options$batch_size, "--batch-size")
+  gt_validate_integer(options$workers, "--workers")
+  gt_validate_integer(options$retries, "--retries", min = 0L)
+  gt_validate_integer(options$sequence_budget, "--sequence-budget", min = 0L)
   if (tables && (options$workers != 1 || options$retries != 0 || options$sequence_budget != 0 ||
                  nzchar(options$checkpoint_dir))) {
     stop("Worker, checkpoint, retry and sequence budget options apply to FASTQ inputs", call. = FALSE)
@@ -137,7 +130,6 @@ gt_pipeline <- function(args, script_dir) {
     stop("--min-match and --min-common require --duplicates", call. = FALSE)
   }
 
-  source(file.path(script_dir, "GTscore.R"), local = TRUE)
   gt_validate_probability(options$p_thresh, "p-thresh")
   gt_validate_probability(options$epsilon, "epsilon", allow_one = FALSE)
   for (field in c("min_match", "min_common")) {

@@ -87,46 +87,36 @@ gt_align_grid <- function(x, loci, label, samples = NULL) {
   x[rows, cols, drop = FALSE]
 }
 
-gt_parse_counts <- function(values, locus, samples, n_alleles = NULL) {
+gt_parse_counts <- function(values, locus, samples, n_alleles) {
   values <- as.character(values)
   missing <- is.na(values) | values == "."
-  width <- if (is.null(n_alleles)) 1L else n_alleles
-  values[missing] <- paste(rep.int("0", width), collapse = ",")
+  values[missing] <- paste(rep.int("0", n_alleles), collapse = ",")
   counts <- strsplit(values, ",", fixed = TRUE)
-  invalid <- !grepl("^[0-9]+(,[0-9]+)*$", values)
-  if (!is.null(n_alleles)) invalid <- invalid | lengths(counts) != n_alleles
+  invalid <- !grepl("^[0-9]+(,[0-9]+)*$", values) | lengths(counts) != n_alleles
   counts <- suppressWarnings(lapply(counts, as.numeric))
   invalid <- invalid | vapply(counts, function(x) any(!is.finite(x)), logical(1))
   if (any(invalid)) {
     i <- which(invalid)[1]
-    expected <- if (is.null(n_alleles)) "nonnegative integer counts" else {
-      paste(n_alleles, "nonnegative integer counts")
-    }
-    stop("Expected ", expected, " at locus ", locus, ", sample ", samples[i], call. = FALSE)
+    stop("Expected ", n_alleles, " nonnegative integer counts at locus ", locus,
+         ", sample ", samples[i], call. = FALSE)
   }
   counts
 }
 
 gt_count_matrix <- function(values, locus, samples, n_alleles) {
+  if (is.null(n_alleles)) {
+    first <- which(!is.na(values) & values != ".")[1L]
+    n_alleles <- if (is.na(first)) 1L else {
+      value <- as.character(values[first])
+      1L + nchar(value) - nchar(gsub(",", "", value, fixed = TRUE))
+    }
+  }
   counts <- gt_parse_counts(values, locus, samples, n_alleles)
   matrix(as.numeric(unlist(counts, use.names = FALSE)),
          nrow = n_alleles, ncol = length(samples))
 }
 
 gt_count_view <- function(loci, reads, label, samples = NULL) {
-  if (!inherits(reads, "gt_allele_counts")) {
-    aligned <- gt_align_grid(reads, loci, label, samples)
-    samples <- colnames(aligned)
-    widths <- gt_locus_widths(loci)
-    get_locus <- function(i) {
-      if (is.null(widths)) {
-        return(gt_parse_counts(aligned[i, ], loci$Locus_ID[i], samples))
-      }
-      gt_count_matrix(aligned[i, ], loci$Locus_ID[i], samples, widths[i])
-    }
-    return(list(samples = samples, get_locus = get_locus))
-  }
-
   rows <- gt_match_ids(loci$Locus_ID, reads$locus_ids, paste(label, "locus IDs"))
   if (!is.null(loci$alleles)) {
     changed <- which(loci$alleles != reads$allele_order[rows])
@@ -154,14 +144,23 @@ gt_allele_counts <- function(loci, samples, values) {
             class = "gt_allele_counts")
 }
 
-prepareAlleleCounts <- function(locusTable, alleleReads) {
-  loci <- gt_loci(locusTable)
-  reads <- gt_count_view(loci, alleleReads, "alleleReads")
-  gt_allele_counts(loci, reads$samples, lapply(seq_len(nrow(loci)), reads$get_locus))
+gt_prepare_counts <- function(loci, reads, label) {
+  if (inherits(reads, "gt_allele_counts")) return(reads)
+  aligned <- gt_align_grid(reads, loci, label)
+  samples <- colnames(aligned)
+  widths <- gt_locus_widths(loci)
+  values <- lapply(seq_len(nrow(loci)), function(i) {
+    gt_count_matrix(aligned[i, ], loci$Locus_ID[i], samples, widths[i])
+  })
+  gt_allele_counts(loci, samples, values)
 }
 
-gt_count_depths <- function(counts) {
-  if (is.matrix(counts)) colSums(counts) else vapply(counts, sum, numeric(1))
+prepareAlleleCounts <- function(locusTable, alleleReads) {
+  loci <- gt_loci(locusTable)
+  prepared <- gt_prepare_counts(loci, alleleReads, "alleleReads")
+  if (!inherits(alleleReads, "gt_allele_counts")) return(prepared)
+  view <- gt_count_view(loci, prepared, "alleleReads")
+  gt_allele_counts(loci, view$samples, lapply(seq_len(nrow(loci)), view$get_locus))
 }
 
 gt_validate_probability <- function(value, label, allow_one = TRUE) {
@@ -273,7 +272,8 @@ polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, dia
   gt_validate_probability(p_thresh, "p_thresh")
   gt_validate_probability(epsilon, "epsilon", allow_one = FALSE)
   loci <- gt_loci(locusTable)
-  reads <- gt_count_view(loci, readCounts, "readCounts")
+  prepared <- gt_prepare_counts(loci, readCounts, "readCounts")
+  reads <- gt_count_view(loci, prepared, "readCounts")
   if (is.null(diagnostics_file)) return(gt_call_grid(loci, reads, p_thresh, epsilon))
 
   if (any(grepl("[\t\r\n]", c(loci$Locus_ID, reads$samples)))) {
@@ -453,7 +453,8 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
     calls <- gt_align_grid(genotypes, loci, "genotypes")
   }
   samples <- as.character(colnames(calls))
-  reads <- gt_count_view(loci, alleleReads, "alleleReads", samples)
+  prepared <- gt_prepare_counts(loci, alleleReads, "alleleReads")
+  reads <- gt_count_view(loci, prepared, "alleleReads", samples)
   depth <- matrix(0, nrow(calls), ncol(calls))
   balance <- matrix(NA_real_, nrow(calls), ncol(calls))
   heterozygous <- called <- matrix(FALSE, nrow(calls), ncol(calls))
@@ -465,7 +466,7 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
     locus <- loci$Locus_ID[i]
     tokens <- gt_call_tokens(calls[i, ], locus, samples, alleles, loci$ploidy[i])
     counts <- reads$get_locus(i)
-    depth[i, ] <- gt_count_depths(counts)
+    depth[i, ] <- colSums(counts)
     called[i, ] <- lengths(tokens) > 0
     heterozygous[i, ] <- vapply(tokens, function(x) length(unique(x)) > 1L, logical(1))
     if (!is.null(alleles) && any(called[i, ])) {
@@ -476,7 +477,7 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
       frequencies[i] <- paste(round(freq, 2), collapse = ",")
     }
     for (j in which(heterozygous[i, ] & lengths(tokens) == 2L)) {
-      observed <- if (is.matrix(counts)) counts[, j] else counts[[j]]
+      observed <- counts[, j]
       if (is.null(alleles) && length(observed) != 2L) next
       selected <- if (is.null(alleles)) observed else observed[match(tokens[[j]], alleles)]
       total <- sum(selected)
@@ -535,7 +536,8 @@ gt_plot_inputs <- function(locusTable, alleleReads, genotypes, diploid_only) {
   loci <- gt_loci(locusTable)
   genotypes <- gt_align_grid(genotypes, loci, "genotypes")
   samples <- as.character(colnames(genotypes))
-  reads <- gt_count_view(loci, alleleReads, "alleleReads", samples)
+  prepared <- gt_prepare_counts(loci, alleleReads, "alleleReads")
+  reads <- gt_count_view(loci, prepared, "alleleReads", samples)
   biallelic <- gt_locus_widths(loci) == 2L
   if (diploid_only) biallelic <- biallelic & loci$ploidy == 2L
   selected <- which(biallelic)
@@ -723,13 +725,17 @@ genotypeSex <- function(locusReads, sexLocus, controlLocus, p_thresh = 0.05,
   missing <- setdiff(targets, ids)
   if (length(missing)) stop("Missing target locus: ", paste(missing, collapse = ", "), call. = FALSE)
 
-  counts <- gt_count_view(data.frame(Locus_ID = ids), locusReads, "locusReads")
-  depth <- lapply(match(targets, ids), function(i) gt_count_depths(counts$get_locus(i)))
+  if (!inherits(locusReads, "gt_allele_counts")) {
+    locusReads <- gt_prepare_counts(data.frame(Locus_ID = targets),
+                                   locusReads[targets, , drop = FALSE], "locusReads")
+  }
+  samples <- locusReads$samples
+  depth <- lapply(match(targets, locusReads$locus_ids), function(i) colSums(locusReads$values[[i]]))
   locus <- data.frame(Locus_ID = paste(sexLocus, controlLocus, sep = "_"), ploidy = 2, alleles = "X,Y")
-  sex_counts <- gt_allele_counts(locus, counts$samples, list(rbind(depth[[1]], depth[[2]])))
+  sex_counts <- gt_allele_counts(locus, samples, list(rbind(depth[[1]], depth[[2]])))
   calls <- polyGen(locus, sex_counts, p_thresh, epsilon)
-  result <- data.frame(samples = counts$samples, alleleReads_1 = depth[[1]], alleleReads_2 = depth[[2]],
-                       genotypes = unname(calls[1, ]), row.names = counts$samples, stringsAsFactors = FALSE)
+  result <- data.frame(samples = samples, alleleReads_1 = depth[[1]], alleleReads_2 = depth[[2]],
+                       genotypes = unname(calls[1, ]), row.names = samples, stringsAsFactors = FALSE)
   if (plotGenotypes == "Y") {
     plotGenotypes(locus, sex_counts, calls, type = "scatter", savePlot = "Y", saveDir = saveDir)
   }
@@ -751,7 +757,8 @@ gt_correct_locus <- function(counts, factors, locus) {
 
 gt_correct_counts <- function(locusTable, readCounts) {
   loci <- gt_loci(locusTable)
-  reads <- gt_count_view(loci, readCounts, "readCounts")
+  prepared <- gt_prepare_counts(loci, readCounts, "readCounts")
+  reads <- gt_count_view(loci, prepared, "readCounts")
   if (!"correctionFactors" %in% names(loci)) stop("locusTable must include correctionFactors", call. = FALSE)
   if (!length(reads$samples)) return(prepareAlleleCounts(loci, readCounts))
   values <- lapply(seq_len(nrow(loci)), function(i) {

@@ -177,7 +177,8 @@ gt_report_plot_data <- function(handle, kind, loci, reads, calls, biallelic) {
                '<ul class="legend"><li class="no-call">No call</li><li class="single">Single-allele call</li>',
                '<li class="mixed">Mixed-allele call</li></ul></section>',
                '<script type="text/plain" data-plot-counts>'), handle)
-  view <- gt_count_view(loci, reads, "alleleReads", colnames(calls))
+  prepared <- gt_prepare_counts(loci, reads, "alleleReads")
+  view <- gt_count_view(loci, prepared, "alleleReads", colnames(calls))
   for (i in which(biallelic)) {
     counts <- view$get_locus(i)
     alleles <- gt_locus_alleles(loci)[[i]]

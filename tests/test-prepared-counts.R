@@ -64,3 +64,10 @@ gt_parse_counts <- parse
 invalid <- reads
 invalid["L2", "002"] <- "60"
 expect_error(prepareAlleleCounts(loci, invalid), "locus L2, sample 002", fixed = TRUE)
+
+inferred <- gt_prepare_counts(data.frame(Locus_ID = loci$Locus_ID), reads, "alleleReads")
+stopifnot(identical(dim(inferred$values[[1]]), c(3L, 3L)),
+          identical(inferred$values[[1]][, 2], c(0, 0, 0)),
+          identical(inferred$values[[2]][, 3], c(0, 0)))
+expect_error(summarizeSamples(calls, invalid), "Expected 2 nonnegative integer counts at locus L2, sample 002",
+             fixed = TRUE)

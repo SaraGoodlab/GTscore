@@ -428,12 +428,14 @@ gt_call_tokens <- function(values, locus, samples, alleles = NULL, ploidy = NULL
   if (!is.null(alleles) && "00" %in% alleles) called <- called | (!is.na(values) & values == "00")
   values[!called] <- ""
   tokens <- strsplit(values, ",", fixed = TRUE)
-  for (i in which(called)) {
-    if (!grepl(GT_ALLELE_LIST, values[i]) ||
-        (!is.null(ploidy) && length(tokens[[i]]) != ploidy) ||
-        (!is.null(alleles) && any(!tokens[[i]] %in% alleles))) {
-      stop("Invalid genotype at locus ", locus, ", sample ", samples[i], call. = FALSE)
-    }
+  invalid <- called & !grepl(GT_ALLELE_LIST, values)
+  if (!is.null(ploidy)) invalid <- invalid | (called & lengths(tokens) != ploidy)
+  if (!is.null(alleles)) {
+    owner <- rep.int(seq_along(tokens), lengths(tokens))
+    invalid[owner[!unlist(tokens, use.names = FALSE) %in% alleles]] <- TRUE
+  }
+  if (any(invalid)) {
+    stop("Invalid genotype at locus ", locus, ", sample ", samples[which(invalid)[1L]], call. = FALSE)
   }
   tokens
 }
@@ -476,15 +478,16 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
       max_af[i] <- max(freq)
       frequencies[i] <- paste(round(freq, 2), collapse = ",")
     }
-    for (j in which(heterozygous[i, ] & lengths(tokens) == 2L)) {
-      observed <- counts[, j]
-      if (is.null(alleles) && length(observed) != 2L) next
-      selected <- if (is.null(alleles)) observed else observed[match(tokens[[j]], alleles)]
-      total <- sum(selected)
-      if (total > 0) {
-        balance[i, j] <- min(1, 2 * pbinom(min(selected), total, 0.5))
-      }
+    het <- which(heterozygous[i, ] & lengths(tokens) == 2L)
+    if (!length(het) || (is.null(alleles) && nrow(counts) != 2L)) next
+    selected <- if (is.null(alleles)) counts[, het, drop = FALSE] else {
+      index <- match(unlist(tokens[het], use.names = FALSE), alleles)
+      matrix(counts[cbind(index, rep(het, each = 2L))], nrow = 2L)
     }
+    total <- colSums(selected)
+    ok <- total > 0
+    smaller <- pmin(selected[1L, ], selected[2L, ])
+    balance[i, het[ok]] <- pmin(1, 2 * pbinom(smaller[ok], total[ok], 0.5))
   }
 
   locus <- data.frame(

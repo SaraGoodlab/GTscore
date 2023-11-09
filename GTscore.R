@@ -246,13 +246,13 @@ gt_call_grid <- function(loci, reads, p_thresh, epsilon, diagnostics = NULL) {
                    dimnames = list(loci$Locus_ID, reads$samples))
   if (!length(result)) return(result)
 
-  models <- new.env(parent = emptyenv())
+  models <- list()
   for (i in seq_len(nrow(loci))) {
     alleles <- gt_locus_alleles(loci)[[i]]
     ploidy <- loci$ploidy[i]
     counts <- reads$get_locus(i)
     key <- paste(length(alleles), ploidy, sep = "/")
-    if (!exists(key, models, inherits = FALSE)) {
+    if (is.null(models[[key]])) {
       models[[key]] <- gt_genotype_model(length(alleles), ploidy, epsilon)
     }
     emit <- if (!is.null(diagnostics)) {
@@ -279,16 +279,14 @@ polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, dia
   if (any(grepl("[\t\r\n]", c(loci$Locus_ID, reads$samples)))) {
     stop("Diagnostics TSV sample and locus IDs cannot contain tabs or line breaks", call. = FALSE)
   }
-  result <- NULL
   gt_write_output(diagnostics_file, function(path) {
     handle <- file(path, open = "wt")
     on.exit(close(handle))
     header <- c("Locus_ID", "Sample", "ReadDepth", "Genotype", "LogLikelihoodGap",
                 "LikelihoodPValue", "NoCallReason")
     writeLines(paste(header, collapse = "\t"), handle)
-    result <<- gt_call_grid(loci, reads, p_thresh, epsilon, handle)
+    gt_call_grid(loci, reads, p_thresh, epsilon, handle)
   })
-  result
 }
 
 # Retain the single-row helper for scripts that pass a combined locus and read vector.
@@ -334,9 +332,9 @@ gt_export_tokens <- function(selection, i) {
 gt_write_output <- function(filename, writer) {
   temporary <- tempfile(pattern = ".gtscore-", tmpdir = dirname(filename))
   on.exit(unlink(temporary))
-  writer(temporary)
+  value <- writer(temporary)
   if (!file.rename(temporary, filename)) stop("Cannot publish ", filename, call. = FALSE)
-  invisible(filename)
+  value
 }
 
 exportGenepop <- function(polygenResults, locusTable, exportParalogs = FALSE,
@@ -372,6 +370,7 @@ exportGenepop <- function(polygenResults, locusTable, exportParalogs = FALSE,
   }
   rows <- paste0(samples, ",\t", apply(codes, 1L, paste, collapse = "\t"))
   gt_write_output(filename, function(path) writeLines(c("Title Line:", selection$loci$Locus_ID, "Pop", rows), path))
+  invisible(filename)
 }
 
 exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
@@ -411,6 +410,7 @@ exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
   gt_write_output(filename, function(path) {
     write.table(export, path, quote = FALSE, sep = "\t", row.names = FALSE)
   })
+  invisible(filename)
 }
 
 ################################################################################################
@@ -771,16 +771,23 @@ gt_correct_counts <- function(locusTable, readCounts) {
 }
 
 gt_format_counts <- function(counts, alleles) {
+  # The unused alleles argument keeps the same interface as gt_campbell_calls.
   sprintf("%.0f,%.0f", counts[1, ], counts[2, ])
 }
 
 gt_campbell_calls <- function(counts, alleles) {
-  ratio <- ifelse(counts[1, ] == 0, 0.1, counts[1, ]) / ifelse(counts[2, ] == 0, 0.1, counts[2, ])
+  # Nate Campbell's GT-seq method (https://github.com/GTseq).
+  zero_count <- 0.1
+  minimum_depth <- 10
+  homozygote_ratio <- c(0.1, 10)
+  heterozygote_ratio <- c(0.5, 2)
+  ratio <- ifelse(counts[1, ] == 0, zero_count, counts[1, ]) /
+    ifelse(counts[2, ] == 0, zero_count, counts[2, ])
   calls <- rep("00", length(ratio))
-  enough <- colSums(counts) >= 10
-  calls[enough & ratio >= 10] <- paste(alleles[1], alleles[1], sep = ",")
-  calls[enough & ratio <= 0.1] <- paste(alleles[2], alleles[2], sep = ",")
-  calls[enough & ratio > 0.5 & ratio <= 2] <- paste(alleles, collapse = ",")
+  enough <- colSums(counts) >= minimum_depth
+  calls[enough & ratio >= homozygote_ratio[2]] <- paste(alleles[1], alleles[1], sep = ",")
+  calls[enough & ratio <= homozygote_ratio[1]] <- paste(alleles[2], alleles[2], sep = ",")
+  calls[enough & ratio > heterozygote_ratio[1] & ratio <= heterozygote_ratio[2]] <- paste(alleles, collapse = ",")
   calls
 }
 
@@ -879,14 +886,15 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
     }
   }
   if (!is.null(filename)) {
-    return(gt_write_output(filename, function(path) {
+    gt_write_output(filename, function(path) {
       handle <- file(path, open = "wt")
       on.exit(close(handle))
       write.table(empty, handle, sep = "\t", quote = FALSE, row.names = FALSE)
       scan_pairs(function(rows) {
         write.table(rows, handle, sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE)
       })
-    }))
+    })
+    return(invisible(filename))
   }
   chunks <- list(empty)
   scan_pairs(function(rows) chunks[[length(chunks) + 1L]] <<- rows)

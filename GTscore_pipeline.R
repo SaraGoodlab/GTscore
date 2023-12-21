@@ -94,12 +94,7 @@ gt_pipeline_tsv <- function(data, path, row_names = FALSE) {
               col.names = if (row_names) NA else TRUE)
 }
 
-gt_pipeline <- function(args, script_dir) {
-  if (!length(args) || identical(args, "--help")) {
-    gt_pipeline_usage()
-    return(invisible(NULL))
-  }
-  options <- gt_pipeline_options(args)
+gt_pipeline_validate <- function(options, core) {
   raw <- nzchar(options$panel) || nzchar(options$samples)
   tables <- nzchar(options$locus_table) || nzchar(options$allele_reads)
   if (raw == tables || (raw && !(nzchar(options$panel) && nzchar(options$samples))) ||
@@ -110,18 +105,16 @@ gt_pipeline <- function(args, script_dir) {
   mode <- match.arg(options$mode, c("singleSNPs", "haplotypes", "both"))
   options$input_format <- match.arg(options$input_format, c("auto", "fq", "fastqgz"))
   options$allele_order <- match.arg(options$allele_order, c("alphabetical", "original"))
-  source(file.path(script_dir, "GTscore.R"), local = TRUE)
-  gt_validate_integer(options$batch_size, "--batch-size")
-  gt_validate_integer(options$workers, "--workers")
-  gt_validate_integer(options$retries, "--retries", min = 0L)
-  gt_validate_integer(options$sequence_budget, "--sequence-budget", min = 0L)
+  core$gt_validate_integer(options$batch_size, "--batch-size")
+  core$gt_validate_integer(options$workers, "--workers")
+  core$gt_validate_integer(options$retries, "--retries", min = 0L)
+  core$gt_validate_integer(options$sequence_budget, "--sequence-budget", min = 0L)
   if (tables && (options$workers != 1 || options$retries != 0 || options$sequence_budget != 0 ||
                  nzchar(options$checkpoint_dir))) {
     stop("Worker, checkpoint, retry and sequence budget options apply to FASTQ inputs", call. = FALSE)
   }
   if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
   if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
-  modes <- if (mode == "both") c("singleSNPs", "haplotypes") else mode
   if (nzchar(options$read_summary) && !options$qc_report) {
     stop("--read-summary requires --qc-report", call. = FALSE)
   }
@@ -130,17 +123,21 @@ gt_pipeline <- function(args, script_dir) {
     stop("--min-match and --min-common require --duplicates", call. = FALSE)
   }
 
-  gt_validate_probability(options$p_thresh, "p-thresh")
-  gt_validate_probability(options$epsilon, "epsilon", allow_one = FALSE)
+  core$gt_validate_probability(options$p_thresh, "p-thresh")
+  core$gt_validate_probability(options$epsilon, "epsilon", allow_one = FALSE)
   for (field in c("min_match", "min_common")) {
-    if (!is.na(options[[field]])) gt_validate_probability(options[[field]], field)
+    if (!is.na(options[[field]])) core$gt_validate_probability(options[[field]], field)
   }
 
+  list(options = options, raw = raw, modes = if (mode == "both") c("singleSNPs", "haplotypes") else mode)
+}
+
+gt_pipeline_prepare <- function(options, raw, script_dir, core) {
   out <- sub("[/\\\\]+$", "", options$out_dir)
   if (!nzchar(out) || file.exists(out) || dir.exists(out)) {
     stop("Output directory must be new: ", options$out_dir, call. = FALSE)
   }
-  parent <- normalizePath(gt_output_dir(dirname(out)), winslash = "/", mustWork = TRUE)
+  parent <- normalizePath(core$gt_output_dir(dirname(out)), winslash = "/", mustWork = TRUE)
   out <- file.path(parent, basename(out))
   if (nzchar(options$checkpoint_dir)) {
     options$checkpoint_dir <- gt_pipeline_directory_path(path.expand(options$checkpoint_dir))
@@ -155,10 +152,6 @@ gt_pipeline <- function(args, script_dir) {
       stop("--checkpoint-dir must be outside --out-dir", call. = FALSE)
     }
   }
-  stage <- tempfile(pattern = ".gtscore-", tmpdir = parent)
-  if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
-  on.exit(unlink(stage, recursive = TRUE))
-
   paths <- if (raw) c(options$panel, options$samples, gt_pipeline_fastqs(script_dir, options$samples, options$in_dir)) else {
     c(options$locus_table, options$allele_reads)
   }
@@ -168,77 +161,91 @@ gt_pipeline <- function(args, script_dir) {
   checksums <- tools::md5sum(paths)
   if (anyNA(checksums)) stop("Could not fingerprint all run inputs", call. = FALSE)
 
-  if (raw) {
-    counter <- file.path(script_dir, "AmpliconReadCounter.pl")
-    arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
-                   "--i", options$input_format, "--alleleOrder", options$allele_order,
-                   "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE),
-                   "--workers", format(options$workers, scientific = FALSE, trim = TRUE),
-                   "--retries", format(options$retries, scientific = FALSE, trim = TRUE),
-                   "--sequenceBudget", format(options$sequence_budget, scientific = FALSE, trim = TRUE))
-    if (nzchar(options$checkpoint_dir)) arguments <- c(arguments, "--checkpointDir", options$checkpoint_dir)
-    if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
-    if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
-    status <- system2("perl", shQuote(arguments))
-    if (!identical(status, 0L)) stop("Read counting failed (status ", status, ")", call. = FALSE)
-  }
+  stage <- tempfile(pattern = ".gtscore-", tmpdir = parent)
+  if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
+  list(stage = stage, out = out, checkpoint_dir = options$checkpoint_dir,
+       inputs = data.frame(path = paths, md5 = unname(checksums)))
+}
 
+gt_pipeline_count <- function(options, stage, script_dir) {
+  counter <- file.path(script_dir, "AmpliconReadCounter.pl")
+  arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
+                 "--i", options$input_format, "--alleleOrder", options$allele_order,
+                 "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE),
+                 "--workers", format(options$workers, scientific = FALSE, trim = TRUE),
+                 "--retries", format(options$retries, scientific = FALSE, trim = TRUE),
+                 "--sequenceBudget", format(options$sequence_budget, scientific = FALSE, trim = TRUE))
+  if (nzchar(options$checkpoint_dir)) arguments <- c(arguments, "--checkpointDir", options$checkpoint_dir)
+  if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
+  if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
+  status <- system2("perl", shQuote(arguments))
+  if (!identical(status, 0L)) stop("Read counting failed (status ", status, ")", call. = FALSE)
+}
+
+gt_pipeline_mode <- function(kind, options, stage, raw, meta, core) {
+  locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
+  reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
+  loci <- core$gt_loci(gt_pipeline_table(locus_path))
+  reads <- core$prepareAlleleCounts(loci, gt_pipeline_table(reads_path, row_names = 1L))
+  corrected <- options$correct_reads && kind == "singleSNPs"
+  if (corrected) {
+    reads <- core$gt_correct_counts(loci, reads)
+    gt_pipeline_tsv(core$gt_correction_table(reads), file.path(stage, "AlleleReads_singleSNPs_corrected.txt"),
+                    row_names = TRUE)
+  }
+  diagnostics <- if (options$call_diagnostics) file.path(stage, paste0("callDiagnostics_", kind, ".tsv"))
+  calls <- core$polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon,
+                   diagnostics_file = diagnostics)
+  summaries <- core$gt_qc(calls, reads, loci)
+  gt_pipeline_tsv(calls, file.path(stage, paste0("polyGenResults_", kind, ".txt")), row_names = TRUE)
+  gt_pipeline_tsv(summaries$locus, file.path(stage, paste0("locusSummary_", kind, ".tsv")))
+  gt_pipeline_tsv(summaries$sample, file.path(stage, paste0("sampleSummary_", kind, ".tsv")))
+  if (options$genepop) core$exportGenepop(calls, loci, filename = file.path(stage, paste0("Genepop_", kind, ".txt")))
+  if (options$rubias) core$exportRubias(calls, loci, meta, filename = file.path(stage, paste0("Rubias_", kind, ".tsv")))
+  if (options$plots) {
+    core$plotGenotypes(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("locusPlots_", kind)))
+    core$plotGenotypes_sample(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("samplePlots_", kind)))
+  }
+  duplicate_result <- NULL
+  if (options$duplicates) {
+    min_match <- if (!is.na(options$min_match)) options$min_match
+    min_common <- if (!is.na(options$min_common)) options$min_common
+    collector <- if (options$qc_report) core$gt_report_duplicates(min_match, min_common)
+    core$IDduplicateSamples(calls, minMatch = min_match, minCommon = min_common,
+                       filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")),
+                       on_pairs = collector$accept)
+    if (!is.null(collector)) duplicate_result <- collector$result()
+  }
+  list(kind = kind, loci = loci, calls = calls, reads = reads, summaries = summaries,
+       duplicate_result = duplicate_result, diagnostics = diagnostics, corrected = corrected)
+}
+
+gt_pipeline_modes <- function(options, run, raw, modes, script_dir, core) {
+  stage <- run$stage
   meta <- if (nzchar(options$metadata)) gt_pipeline_table(options$metadata)
   report <- NULL
   if (options$qc_report) {
-    source(file.path(script_dir, "GTscore_report.R"), local = TRUE)
     read_summary_file <- if (nzchar(options$read_summary)) options$read_summary else if (raw) {
       file.path(stage, "GTscore_individualSummary.txt")
     }
     read_summary <- if (!is.null(read_summary_file)) gt_pipeline_table(read_summary_file)
     report <- file(file.path(stage, "QC_report.html"), open = "wt", encoding = "UTF-8")
-    on.exit(if (!is.null(report)) close(report), add = TRUE, after = FALSE)
-    gt_report_start(report, file.path(script_dir, "lib/qc-report.css"), modes, options)
+    on.exit(close(report))
+    core$gt_report_start(report, file.path(script_dir, "lib/qc-report.css"), modes, options)
   }
   for (kind in modes) {
-    locus_path <- if (raw) file.path(stage, paste0("LocusTable_", kind, ".txt")) else options$locus_table
-    reads_path <- if (raw) file.path(stage, paste0("AlleleReads_", kind, ".txt")) else options$allele_reads
-    loci <- gt_loci(gt_pipeline_table(locus_path))
-    reads <- prepareAlleleCounts(loci, gt_pipeline_table(reads_path, row_names = 1L))
-    corrected <- options$correct_reads && kind == "singleSNPs"
-    if (corrected) {
-      reads <- gt_correct_counts(loci, reads)
-      gt_pipeline_tsv(gt_correction_table(reads), file.path(stage, "AlleleReads_singleSNPs_corrected.txt"),
-                      row_names = TRUE)
-    }
-    diagnostics <- if (options$call_diagnostics) file.path(stage, paste0("callDiagnostics_", kind, ".tsv"))
-    calls <- polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon,
-                     diagnostics_file = diagnostics)
-    summaries <- gt_qc(calls, reads, loci)
-    gt_pipeline_tsv(calls, file.path(stage, paste0("polyGenResults_", kind, ".txt")), row_names = TRUE)
-    gt_pipeline_tsv(summaries$locus, file.path(stage, paste0("locusSummary_", kind, ".tsv")))
-    gt_pipeline_tsv(summaries$sample, file.path(stage, paste0("sampleSummary_", kind, ".tsv")))
-    if (options$genepop) exportGenepop(calls, loci, filename = file.path(stage, paste0("Genepop_", kind, ".txt")))
-    if (options$rubias) exportRubias(calls, loci, meta, filename = file.path(stage, paste0("Rubias_", kind, ".tsv")))
-    if (options$plots) {
-      plotGenotypes(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("locusPlots_", kind)))
-      plotGenotypes_sample(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("samplePlots_", kind)))
-    }
-    duplicate_result <- NULL
-    if (options$duplicates) {
-      min_match <- if (!is.na(options$min_match)) options$min_match
-      min_common <- if (!is.na(options$min_common)) options$min_common
-      collector <- if (!is.null(report)) gt_report_duplicates(min_match, min_common)
-      IDduplicateSamples(calls, minMatch = min_match, minCommon = min_common,
-                         filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")),
-                         on_pairs = collector$accept)
-      if (!is.null(collector)) duplicate_result <- collector$result()
-    }
+    result <- gt_pipeline_mode(kind, options, stage, raw, meta, core)
     if (!is.null(report)) {
-      if (kind == modes[1]) gt_report_read_assignment(report, read_summary, colnames(calls))
-      gt_report_mode(report, kind, loci, calls, reads, summaries, duplicate_result, diagnostics, corrected)
+      if (kind == modes[1L]) core$gt_report_read_assignment(report, read_summary, colnames(result$calls))
+      core$gt_report_mode(report, kind, result$loci, result$calls, result$reads, result$summaries,
+                          result$duplicate_result, result$diagnostics, result$corrected)
     }
   }
-  if (!is.null(report)) {
-    gt_report_finish(report, file.path(script_dir, "lib/qc-report.js"))
-    close(report)
-    report <- NULL
-  }
+  if (!is.null(report)) core$gt_report_finish(report, file.path(script_dir, "lib/qc-report.js"))
+}
+
+gt_pipeline_provenance <- function(options, run, raw, script_dir) {
+  stage <- run$stage
   revision <- if (nzchar(Sys.which("git"))) {
     attempt <- suppressWarnings(system2("git", c("-C", shQuote(script_dir), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE))
     if (is.null(attr(attempt, "status")) && length(attempt)) attempt[1]
@@ -253,16 +260,40 @@ gt_pipeline <- function(args, script_dir) {
   details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,
                R = R.version.string, Perl = perl_version, ggplot2 = as.character(packageVersion("ggplot2")))
   gt_pipeline_tsv(data.frame(field = names(details), value = unname(details)), file.path(stage, "run.tsv"))
-  gt_pipeline_tsv(data.frame(path = paths, md5 = unname(checksums)), file.path(stage, "inputs.tsv"))
+  gt_pipeline_tsv(run$inputs, file.path(stage, "inputs.tsv"))
   timezone <- Sys.getenv("TZ", unset = NA_character_)
   if (is.na(timezone) || !nzchar(timezone)) {
     Sys.setenv(TZ = "UTC")
     on.exit(if (is.na(timezone)) Sys.unsetenv("TZ") else Sys.setenv(TZ = timezone), add = TRUE)
   }
   writeLines(capture.output(sessionInfo()), file.path(stage, "session-info.txt"))
-  if (file.exists(out) || !file.rename(stage, out)) stop("Cannot publish run directory ", out, call. = FALSE)
+}
+
+gt_pipeline_publish <- function(run) {
+  out <- run$out
+  if (file.exists(out) || !file.rename(run$stage, out)) stop("Cannot publish run directory ", out, call. = FALSE)
   message("Completed GTscore run in ", out)
   invisible(out)
+}
+
+gt_pipeline <- function(args, script_dir) {
+  if (!length(args) || identical(args, "--help")) {
+    gt_pipeline_usage()
+    return(invisible(NULL))
+  }
+  options <- gt_pipeline_options(args)
+  core <- new.env(parent = environment(gt_pipeline))
+  sys.source(file.path(script_dir, "GTscore.R"), envir = core)
+  validated <- gt_pipeline_validate(options, core)
+  options <- validated$options
+  if (options$qc_report) sys.source(file.path(script_dir, "GTscore_report.R"), envir = core)
+  run <- gt_pipeline_prepare(options, validated$raw, script_dir, core)
+  on.exit(unlink(run$stage, recursive = TRUE))
+  options$checkpoint_dir <- run$checkpoint_dir
+  if (validated$raw) gt_pipeline_count(options, run$stage, script_dir)
+  gt_pipeline_modes(options, run, validated$raw, validated$modes, script_dir, core)
+  gt_pipeline_provenance(options, run, validated$raw, script_dir)
+  gt_pipeline_publish(run)
 }
 
 if (sys.nframe() == 0L) {

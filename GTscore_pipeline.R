@@ -129,7 +129,12 @@ gt_pipeline_validate <- function(options, core) {
     if (!is.na(options[[field]])) core$gt_validate_probability(options[[field]], field)
   }
 
-  list(options = options, raw = raw, modes = if (mode == "both") c("singleSNPs", "haplotypes") else mode)
+  meta <- if (nzchar(options$metadata)) core$gt_metadata_validate(gt_pipeline_table(options$metadata))
+  read_summary <- if (nzchar(options$read_summary)) {
+    core$gt_read_summary_validate(gt_pipeline_table(options$read_summary))
+  }
+  list(options = options, raw = raw, modes = if (mode == "both") c("singleSNPs", "haplotypes") else mode,
+       meta = meta, read_summary = read_summary)
 }
 
 gt_pipeline_prepare <- function(options, raw, script_dir, core) {
@@ -220,21 +225,21 @@ gt_pipeline_mode <- function(kind, options, stage, raw, meta, core) {
        duplicate_result = duplicate_result, diagnostics = diagnostics, corrected = corrected)
 }
 
-gt_pipeline_modes <- function(options, run, raw, modes, script_dir, core) {
+gt_pipeline_modes <- function(options, run, validated, script_dir, core) {
   stage <- run$stage
-  meta <- if (nzchar(options$metadata)) gt_pipeline_table(options$metadata)
   report <- NULL
+  read_summary <- validated$read_summary
+  modes <- validated$modes
   if (options$qc_report) {
-    read_summary_file <- if (nzchar(options$read_summary)) options$read_summary else if (raw) {
-      file.path(stage, "GTscore_individualSummary.txt")
+    if (is.null(read_summary) && validated$raw) {
+      read_summary <- core$gt_read_summary_validate(gt_pipeline_table(file.path(stage, "GTscore_individualSummary.txt")))
     }
-    read_summary <- if (!is.null(read_summary_file)) gt_pipeline_table(read_summary_file)
     report <- file(file.path(stage, "QC_report.html"), open = "wt", encoding = "UTF-8")
     on.exit(close(report))
     core$gt_report_start(report, file.path(script_dir, "lib/qc-report.css"), modes, options)
   }
   for (kind in modes) {
-    result <- gt_pipeline_mode(kind, options, stage, raw, meta, core)
+    result <- gt_pipeline_mode(kind, options, stage, validated$raw, validated$meta, core)
     if (!is.null(report)) {
       if (kind == modes[1L]) core$gt_report_read_assignment(report, read_summary, colnames(result$calls))
       core$gt_report_mode(report, kind, result$loci, result$calls, result$reads, result$summaries,
@@ -284,14 +289,14 @@ gt_pipeline <- function(args, script_dir) {
   options <- gt_pipeline_options(args)
   core <- new.env(parent = environment(gt_pipeline))
   sys.source(file.path(script_dir, "GTscore.R"), envir = core)
+  if (options$qc_report) sys.source(file.path(script_dir, "GTscore_report.R"), envir = core)
   validated <- gt_pipeline_validate(options, core)
   options <- validated$options
-  if (options$qc_report) sys.source(file.path(script_dir, "GTscore_report.R"), envir = core)
   run <- gt_pipeline_prepare(options, validated$raw, script_dir, core)
   on.exit(unlink(run$stage, recursive = TRUE))
   options$checkpoint_dir <- run$checkpoint_dir
   if (validated$raw) gt_pipeline_count(options, run$stage, script_dir)
-  gt_pipeline_modes(options, run, validated$raw, validated$modes, script_dir, core)
+  gt_pipeline_modes(options, run, validated, script_dir, core)
   gt_pipeline_provenance(options, run, validated$raw, script_dir)
   gt_pipeline_publish(run)
 }

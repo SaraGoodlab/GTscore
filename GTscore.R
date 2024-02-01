@@ -373,6 +373,14 @@ exportGenepop <- function(polygenResults, locusTable, exportParalogs = FALSE,
   invisible(filename)
 }
 
+GT_RUBIAS_METADATA <- c("sample_type", "repunit", "collection", "indiv")
+
+gt_metadata_validate <- function(data) {
+  gt_required_columns(data, GT_RUBIAS_METADATA, "Sample metadata")
+  gt_check_ids(data$indiv, nrow(data), "metadata sample IDs")
+  data
+}
+
 exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
                          sampleWhitelist = NULL, locusWhitelist = NULL,
                          sampleBlacklist = NULL, locusBlacklist = NULL,
@@ -380,13 +388,12 @@ exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
   selection <- gt_export_selection(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
                                    sampleBlacklist, locusBlacklist, 2)
   samples <- colnames(selection$calls)
-  meta_cols <- c("sample_type", "repunit", "collection", "indiv")
+  meta_cols <- GT_RUBIAS_METADATA
   if (is.null(sampleMetaData)) {
     meta <- data.frame(sample_type = NA_character_, repunit = NA_character_,
                        collection = NA_character_, indiv = samples, stringsAsFactors = FALSE)
   } else {
-    gt_required_columns(sampleMetaData, meta_cols, "Sample metadata")
-    gt_check_ids(sampleMetaData$indiv, nrow(sampleMetaData), "metadata sample IDs")
+    sampleMetaData <- gt_metadata_validate(sampleMetaData)
     meta <- sampleMetaData[match(samples, sampleMetaData$indiv), meta_cols, drop = FALSE]
     meta$indiv <- samples
   }

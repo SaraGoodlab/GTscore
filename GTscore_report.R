@@ -80,6 +80,22 @@ gt_report_table <- function(handle, values, label, actions = NULL, call_rate = N
                '<tbody>', rows, '</tbody></table></div>'), handle)
 }
 
+gt_read_summary_validate <- function(summary) {
+  required <- c("Sample", "Total Reads", "Off-target Reads", "Primer Only Reads", "Primer Probe Reads")
+  gt_required_columns(summary, required, "Read summary")
+  gt_check_ids(summary$Sample, nrow(summary), "read summary sample IDs")
+  columns <- c(required[-1L], intersect("Ambiguous Reads", names(summary)))
+  for (column in columns) {
+    original <- summary[[column]]
+    count <- suppressWarnings(as.numeric(original))
+    if (any(!is.na(original) & (!is.finite(count) | count < 0 | count != floor(count)))) {
+      stop("Read summary has an invalid count in ", column, call. = FALSE)
+    }
+    summary[[column]] <- count
+  }
+  summary
+}
+
 gt_report_read_assignment <- function(handle, summary, samples) {
   writeLines('<section id="read-assignment"><h2>Read assignment</h2>', handle)
   if (is.null(summary)) {
@@ -87,27 +103,13 @@ gt_report_read_assignment <- function(handle, summary, samples) {
                  "</section>"), handle)
     return(invisible(NULL))
   }
-  required <- c("Sample", "Total Reads", "Off-target Reads", "Primer Only Reads", "Primer Probe Reads")
-  gt_required_columns(summary, required, "Read summary")
-  gt_check_ids(summary$Sample, nrow(summary), "read summary sample IDs")
-  rows <- match(samples, summary$Sample)
-  data <- summary[rows, , drop = FALSE]
-  count_column <- function(column) {
-    original <- data[[column]]
-    count <- suppressWarnings(as.numeric(original))
-    if (any(!is.na(original) & (!is.finite(count) | count < 0 | count != floor(count)))) {
-      stop("Read summary has an invalid count in ", column, call. = FALSE)
-    }
-    count
-  }
-  total <- count_column("Total Reads")
-  off_target <- count_column("Off-target Reads")
-  primer_only <- count_column("Primer Only Reads")
-  probe <- count_column("Primer Probe Reads")
+  data <- summary[match(samples, summary$Sample), , drop = FALSE]
+  total <- data[["Total Reads"]]
+  off_target <- data[["Off-target Reads"]]
+  primer_only <- data[["Primer Only Reads"]]
+  probe <- data[["Primer Probe Reads"]]
   has_ambiguity_counts <- "Ambiguous Reads" %in% names(data)
-  ambiguous <- if (has_ambiguity_counts) count_column("Ambiguous Reads") else {
-    rep(NA_real_, length(samples))
-  }
+  ambiguous <- if (has_ambiguity_counts) data[["Ambiguous Reads"]] else rep(NA_real_, length(samples))
   writeLines(c('<dl class="cards">',
                gt_report_card("Total reads", gt_report_number(gt_report_total(total))),
                gt_report_card("Primer and probe", gt_report_number(gt_report_total(probe))),

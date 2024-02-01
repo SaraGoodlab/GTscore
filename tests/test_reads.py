@@ -492,6 +492,27 @@ class ReadTests(unittest.TestCase):
         self.assertIn("Output directory must be new", second.stderr)
 
 
+    def test_pipeline_rejects_invalid_metadata_and_read_summary_before_counting(self):
+        self.write("metadata.tsv", "indiv\nsample\n")
+        self.write("read-summary.tsv", (
+            "Sample\tTotal Reads\tOff-target Reads\tPrimer Only Reads\tPrimer Probe Reads\n"
+            "sample\t-1\t0\t0\t0\n"
+        ))
+        out = self.output / "invalid auxiliary input"
+        command = [
+            "Rscript", ROOT / "GTscore_pipeline.R", "--out-dir", out,
+            "--panel", "missing-panel.tsv", "--samples", "missing-samples.tsv",
+        ]
+        for options, message in (
+            (["--rubias", "--metadata", "metadata.tsv"], "Sample metadata requires columns"),
+            (["--qc-report", "--read-summary", "read-summary.tsv"], "invalid count in Total Reads"),
+        ):
+            with self.subTest(options=options):
+                result = subprocess.run(command + options, cwd=self.directory, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(list(self.output.iterdir()), [])
+
     def test_count_table_report_escapes_ids_and_reports_no_calls(self):
         locus = 'L<mark>1</mark>'
         sample = 'A&"<img src=x>'

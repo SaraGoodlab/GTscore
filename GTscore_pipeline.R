@@ -256,10 +256,9 @@ gt_pipeline_provenance <- function(options, run, raw, script_dir) {
     if (is.null(attr(attempt, "status")) && length(attempt)) attempt[1]
   }
   perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
-  implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) c("AmpliconReadCounter.pl",
-                                                                  "lib/GTscore/IO.pm", "lib/GTscore/Panel.pm",
-                                                                  "lib/GTscore/DetailRuns.pm", "lib/GTscore/SampleJobs.pm"),
-                      if (options$qc_report) c("GTscore_report.R", "lib/qc-report.css", "lib/qc-report.js"))
+  library_paths <- list.files(file.path(script_dir, "lib"), recursive = TRUE)
+  implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) "AmpliconReadCounter.pl",
+                      if (options$qc_report) "GTscore_report.R", file.path("lib", library_paths))
   code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
                          paste0("md5.", implementation))
   details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,

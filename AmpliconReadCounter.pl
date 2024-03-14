@@ -141,9 +141,8 @@ my ($work, @results);
 if ($workers > 1 || $retries || length $checkpoint_dir) {
     my $signature;
     if (length $checkpoint_dir) {
-        my @code = map { scalar file_digest(File::Spec->catfile($FindBin::Bin, $_)) }
-            qw(AmpliconReadCounter.pl lib/GTscore/IO.pm lib/GTscore/Panel.pm
-               lib/GTscore/DetailRuns.pm lib/GTscore/SampleJobs.pm);
+        my @implementation = ($0, map { $INC{$_} } sort grep { m{^GTscore/} } keys %INC);
+        my @code = map { scalar file_digest($_) } @implementation;
         $signature = sha256_hex(encode_json([
             $panel_digest, @code, "$^V", $batch_size, $order,
             map { $_ ? 1 : 0 } ($full, $print_matched, $print_discarded),

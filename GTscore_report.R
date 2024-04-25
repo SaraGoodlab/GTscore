@@ -103,7 +103,8 @@ gt_report_read_assignment <- function(handle, summary, samples) {
                  "</section>"), handle)
     return(invisible(NULL))
   }
-  data <- summary[match(samples, summary$Sample), , drop = FALSE]
+  rows <- match(samples, summary$Sample)
+  data <- summary[rows, , drop = FALSE]
   total <- data[["Total Reads"]]
   off_target <- data[["Off-target Reads"]]
   primer_only <- data[["Primer Only Reads"]]

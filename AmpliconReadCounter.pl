@@ -20,13 +20,14 @@ my ($panel_file, $manifest, $prefix, $input_dir, $output_dir) = ('', '', '', '',
 my ($format, $order) = ('fq', 'alphabetical');
 my $batch_size = 25000;
 my ($workers, $retries, $sequence_budget, $checkpoint_dir) = (1, 0, 0, '');
-my ($full, $print_matched, $print_discarded, $help);
+my ($full, $print_matched, $print_discarded, $input_digests, $help);
 my $usage = "Usage: perl AmpliconReadCounter.pl -p panel.tsv --files samples.tsv\n"
           . "    [--inDir DIR] [--outDir DIR] [--i fq|fastqgz|auto] [--prefix PREFIX]\n"
           . "    [--useFullPrimer] [--alleleOrder original|alphabetical] [--printMatched] [--printDiscarded]\n"
           . "    [--batchSize N] (distinct sequences per batch per worker, default 25000)\n"
           . "    [--workers N] [--checkpointDir DIR] [--retries N] (defaults: 1 worker, 0 retries)\n"
-          . "    [--sequenceBudget N] (distinct sequences across workers, 0 disables the limit)\n";
+          . "    [--sequenceBudget N] (distinct sequences across workers, 0 disables the limit)\n"
+          . "    [--inputDigests] (write FASTQ SHA-256 digests for provenance)\n";
 GetOptions('p=s' => \$panel_file, 'files=s' => \$manifest, 'prefix=s' => \$prefix,
            'inDir=s' => \$input_dir, 'outDir=s' => \$output_dir, 'i=s' => \$format,
            'useFullPrimer' => \$full, 'alleleOrder=s' => \$order,
@@ -34,6 +35,7 @@ GetOptions('p=s' => \$panel_file, 'files=s' => \$manifest, 'prefix=s' => \$prefi
            'batchSize=i' => \$batch_size,
            'workers=i' => \$workers, 'checkpointDir=s' => \$checkpoint_dir, 'retries=i' => \$retries,
            'sequenceBudget=i' => \$sequence_budget,
+           'inputDigests' => \$input_digests,
            'help' => \$help) && !@ARGV or die $usage;
 if ($help) { print $usage; exit 0; }
 die $usage unless length($panel_file) && length($manifest);
@@ -137,8 +139,8 @@ sub count_sample {
              snps => \%snp_counts, haplotypes => \%hap_counts };
 }
 
-my ($work, @results);
-if ($workers > 1 || $retries || length $checkpoint_dir) {
+my ($work, @results, @digests);
+if ($workers > 1 || $retries || length($checkpoint_dir) || $input_digests) {
     my $signature;
     if (length $checkpoint_dir) {
         my @implementation = ($0, map { $INC{$_} } sort grep { m{^GTscore/} } keys %INC);
@@ -151,7 +153,7 @@ if ($workers > 1 || $retries || length $checkpoint_dir) {
     $work = tempdir('sample-jobs-XXXXXXXX', DIR => $stage);
     @results = run_sample_jobs(\@samples, {
         workers => $workers, retries => $retries, work => $work, cache => $checkpoint_dir,
-        format => $format, signature => $signature,
+        format => $format, signature => $signature, digests => $input_digests ? \@digests : undef,
     }, \&count_sample);
 }
 
@@ -264,5 +266,15 @@ write_tables('haplotypes', $panel->{loci}, \@hap_offsets, 0);
 close_output($spool, $spool_name);
 unlink $spool_name or die "Cannot remove the count spool: $!\n";
 remove_tree($work) if defined $work;
+if ($input_digests) {
+    my $name = $prefix . 'FASTQ_inputDigests.bin';
+    my $fh = output_handle($stage, $name);
+    # Count followed by sample, absolute path and SHA-256 triples in manifest order.
+    print {$fh} scalar(@digests), "\0" or die "Cannot write $name: $!\n";
+    for my $input (@digests) {
+        print {$fh} join("\0", @$input), "\0" or die "Cannot write $name: $!\n";
+    }
+    close_output($fh, $name);
+}
 publish_outputs($stage, $output_dir);
 print "Counted reads for " . scalar(@samples) . " samples\n";

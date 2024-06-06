@@ -52,24 +52,31 @@ gt_pipeline_options <- function(args) {
   options
 }
 
-gt_pipeline_fastqs <- function(script_dir, manifest, input_dir) {
-  output <- tempfile()
-  on.exit(unlink(output))
-  # Use the same manifest and path rules for provenance and counting. NUL preserves path bytes.
-  list_paths <- r"(
-    my @samples = sample_files(@ARGV);
-    binmode STDOUT, ':raw' or die $!;
-    print join("\0", scalar @samples, map { $_->[1] } @samples), "\0" or die $!;
-    close STDOUT or die $!;
-  )"
-  arguments <- c("-I", file.path(script_dir, "lib"), "-MGTscore::IO=sample_files",
-                 "-e", list_paths, "--", manifest, input_dir)
-  status <- system2("perl", shQuote(arguments), stdout = output)
-  if (!identical(status, 0L)) stop("Cannot read sample manifest ", manifest, call. = FALSE)
-  paths <- file(output, open = "rb")
-  on.exit(close(paths), add = TRUE, after = FALSE)
-  sample_count <- as.integer(readBin(paths, "character", n = 1L))
-  readBin(paths, "character", n = sample_count)
+gt_pipeline_input_hashes <- function(paths, script_dir) {
+  paths <- unique(normalizePath(paths, winslash = "/", mustWork = TRUE))
+  hash_files <- 'print scalar(file_digest($_)), "\n" for @ARGV'
+  arguments <- c("-I", file.path(script_dir, "lib"), "-MGTscore::SampleJobs=file_digest",
+                 "-e", hash_files, "--", paths)
+  checksums <- suppressWarnings(system2("perl", shQuote(arguments), stdout = TRUE))
+  if (!is.null(attr(checksums, "status")) || length(checksums) != length(paths) ||
+      any(!grepl("^[0-9a-f]{64}$", checksums))) {
+    stop("Could not fingerprint all run inputs", call. = FALSE)
+  }
+  data.frame(path = paths, sha256 = checksums)
+}
+
+gt_pipeline_fastq_hashes <- function(path) {
+  handle <- file(path, open = "rb")
+  on.exit(close(handle))
+  count <- suppressWarnings(as.integer(readBin(handle, "character", n = 1L)))
+  if (length(count) != 1L || is.na(count) || count < 1L) stop("Invalid FASTQ checksum sidecar", call. = FALSE)
+  fields <- readBin(handle, "character", n = 3 * count)
+  if (length(fields) != 3 * count) stop("Incomplete FASTQ checksum sidecar", call. = FALSE)
+  rows <- matrix(fields, ncol = 3L, byrow = TRUE)
+  if (any(!nzchar(rows[, 2L])) || any(!grepl("^[0-9a-f]{64}$", rows[, 3L]))) {
+    stop("Invalid FASTQ path or checksum in sidecar", call. = FALSE)
+  }
+  data.frame(path = rows[, 2L], sha256 = rows[, 3L])
 }
 
 gt_pipeline_directory_path <- function(path) {
@@ -157,25 +164,23 @@ gt_pipeline_prepare <- function(options, raw, script_dir, core) {
       stop("--checkpoint-dir must be outside --out-dir", call. = FALSE)
     }
   }
-  paths <- if (raw) c(options$panel, options$samples, gt_pipeline_fastqs(script_dir, options$samples, options$in_dir)) else {
+  paths <- if (raw) c(options$panel, options$samples) else {
     c(options$locus_table, options$allele_reads)
   }
   if (nzchar(options$metadata)) paths <- c(paths, options$metadata)
   if (nzchar(options$read_summary)) paths <- c(paths, options$read_summary)
-  paths <- unique(normalizePath(paths, winslash = "/", mustWork = TRUE))
-  checksums <- tools::md5sum(paths)
-  if (anyNA(checksums)) stop("Could not fingerprint all run inputs", call. = FALSE)
+  inputs <- gt_pipeline_input_hashes(paths, script_dir)
 
   stage <- tempfile(pattern = ".gtscore-", tmpdir = parent)
   if (!dir.create(stage)) stop("Cannot create run directory in ", parent, call. = FALSE)
   list(stage = stage, out = out, checkpoint_dir = options$checkpoint_dir,
-       inputs = data.frame(path = paths, md5 = unname(checksums)))
+       inputs = inputs)
 }
 
 gt_pipeline_count <- function(options, stage, script_dir) {
   counter <- file.path(script_dir, "AmpliconReadCounter.pl")
   arguments <- c(counter, "-p", options$panel, "--files", options$samples, "--outDir", stage,
-                 "--i", options$input_format, "--alleleOrder", options$allele_order,
+                 "--i", options$input_format, "--alleleOrder", options$allele_order, "--inputDigests",
                  "--batchSize", format(options$batch_size, scientific = FALSE, trim = TRUE),
                  "--workers", format(options$workers, scientific = FALSE, trim = TRUE),
                  "--retries", format(options$retries, scientific = FALSE, trim = TRUE),
@@ -185,6 +190,10 @@ gt_pipeline_count <- function(options, stage, script_dir) {
   if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")
   status <- system2("perl", shQuote(arguments))
   if (!identical(status, 0L)) stop("Read counting failed (status ", status, ")", call. = FALSE)
+  sidecar <- file.path(stage, "FASTQ_inputDigests.bin")
+  hashes <- gt_pipeline_fastq_hashes(sidecar)
+  if (unlink(sidecar) != 0L) stop("Cannot remove FASTQ checksum sidecar", call. = FALSE)
+  hashes
 }
 
 gt_pipeline_mode <- function(kind, options, stage, raw, meta, core) {
@@ -255,7 +264,7 @@ gt_pipeline_provenance <- function(options, run, raw, script_dir) {
     attempt <- suppressWarnings(system2("git", c("-C", shQuote(script_dir), "rev-parse", "HEAD"), stdout = TRUE, stderr = FALSE))
     if (is.null(attr(attempt, "status")) && length(attempt)) attempt[1]
   }
-  perl_version <- if (raw) system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE) else "unused"
+  perl_version <- system2("perl", c("-e", shQuote("print $^V")), stdout = TRUE)
   library_paths <- list.files(file.path(script_dir, "lib"), recursive = TRUE)
   implementation <- c("GTscore.R", "GTscore_pipeline.R", if (raw) "AmpliconReadCounter.pl",
                       if (options$qc_report) "GTscore_report.R", file.path("lib", library_paths))
@@ -294,7 +303,10 @@ gt_pipeline <- function(args, script_dir) {
   run <- gt_pipeline_prepare(options, validated$raw, script_dir, core)
   on.exit(unlink(run$stage, recursive = TRUE))
   options$checkpoint_dir <- run$checkpoint_dir
-  if (validated$raw) gt_pipeline_count(options, run$stage, script_dir)
+  if (validated$raw) {
+    run$inputs <- unique(rbind(run$inputs, gt_pipeline_count(options, run$stage, script_dir)))
+    if (anyDuplicated(run$inputs$path)) stop("An input changed between readings", call. = FALSE)
+  }
   gt_pipeline_modes(options, run, validated, script_dir, core)
   gt_pipeline_provenance(options, run, validated$raw, script_dir)
   gt_pipeline_publish(run)

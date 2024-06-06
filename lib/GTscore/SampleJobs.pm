@@ -3,6 +3,7 @@ package GTscore::SampleJobs;
 use strict;
 use warnings;
 use Config;
+use Cwd qw(abs_path);
 use Digest::SHA qw(sha256_hex);
 use Errno qw(EINTR);
 use Exporter 'import';
@@ -50,18 +51,25 @@ sub read_sample_result {
     return decode_json($json);
 }
 
+sub check_sample_stamp {
+    my ($path, $stamp, $absolute_path) = @_;
+    die "Input changed while counting $path\n" if defined($stamp) &&
+        (file_stamp($path) ne $stamp || (abs_path($path) // '') ne $absolute_path);
+}
+
 sub run_sample_job {
     my ($settings, $index, $entry, $count) = @_;
     my ($sample, $path) = @$entry;
     my ($work, $cache) = @$settings{qw(work cache)};
-    my ($name, $stamp);
-    if (length $cache) {
-        my $digest;
+    my ($digest, $stamp, $absolute_path);
+    if (length($cache) || $settings->{digests}) {
+        $absolute_path = abs_path($path) // die "Cannot resolve $path: $!\n";
         ($digest, $stamp) = file_digest($path);
+    }
+    my $name = "sample-$index";
+    if (length $cache) {
         my $format = fastq_format($path, $settings->{format});
         $name = 'sample-' . sha256_hex(encode_json([$sample, $digest, $format, $settings->{signature}]));
-    } else {
-        $name = "sample-$index";
     }
 
     my $root = length($cache) ? $cache : $work;
@@ -72,15 +80,18 @@ sub run_sample_job {
         my $result = $count->($sample, $path, "$temp", '');
         my $json = encode_json($result) . "\n";
         write_record($temp, 'counts.json', sha256_hex($json) . "\n" . $json);
-        die "Input changed while counting $path\n"
-            if defined($stamp) && file_stamp($path) ne $stamp;
+        check_sample_stamp($path, $stamp, $absolute_path);
         if (!rename "$temp", $target) {
             # Another run may have published the same sample while this one counted it.
             die "Cannot publish sample result $target: $!\n" unless length($cache) && -d $target;
             $reused = 1;
         }
+    } else {
+        check_sample_stamp($path, $stamp, $absolute_path);
     }
-    write_record($work, "job-$index", join("\t", $name, $reused ? 1 : 0) . "\n");
+    my @record = ($name, $reused ? 1 : 0);
+    push @record, $digest, $absolute_path if $settings->{digests};
+    write_record($work, "job-$index", join("\0", @record));
 }
 
 sub run_sample_jobs {
@@ -155,7 +166,8 @@ sub run_sample_jobs {
         my $fh = open_input(File::Spec->catfile($work, "job-$index"));
         my $record = <$fh>;
         close $fh or die "Cannot close sample job record: $!\n";
-        my ($name, $hit) = split /\t/, $record;
+        my ($name, $hit, $digest, $absolute_path) = split /\0/, $record;
+        push @{$settings->{digests}}, [$samples->[$index][0], $absolute_path, $digest] if $settings->{digests};
         push @results, File::Spec->catdir(length($cache) ? $cache : $work, $name);
         $reused += $hit;
     }

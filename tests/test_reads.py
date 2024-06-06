@@ -1,5 +1,6 @@
 import csv
 import gzip
+import hashlib
 import os
 import signal
 import subprocess
@@ -440,8 +441,11 @@ class ReadTests(unittest.TestCase):
         self.assertIn("sequence_budget\t2", (run_dir / "run.tsv").read_text())
         self.assertIn(f"checkpoint_dir\t{cache}", (run_dir / "run.tsv").read_text())
         self.assertIn("retries\t1", (run_dir / "run.tsv").read_text())
-        self.assertIn("sample.a.fq", (run_dir / "inputs.tsv").read_text())
-        self.assertIn(str(inputs / second_fastq), (run_dir / "inputs.tsv").read_text())
+        with (run_dir / "inputs.tsv").open() as handle:
+            fingerprints = {row["path"]: row["sha256"] for row in csv.DictReader(handle, delimiter="\t")}
+        for path in (inputs / "sample.a.fq", inputs / second_fastq):
+            self.assertEqual(fingerprints[str(path)], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertFalse((run_dir / "FASTQ_inputDigests.bin").exists())
         self.assertTrue((run_dir / "Genepop_haplotypes.txt").exists())
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())
 

@@ -156,7 +156,7 @@ Both tables are TSVs despite the `.txt` extension. The locus table has `Locus_ID
 | `Genepop_<mode>.txt`, `Rubias_<mode>.tsv` | Optional exports. |
 | `locusPlots_<mode>/`, `samplePlots_<mode>/` | Optional per-locus and per-sample JPEGs. |
 | `QC_report.html`, `callDiagnostics_<mode>.tsv`, `duplicatePairs_<mode>.tsv` | Optional QC, call diagnostics, and pair comparisons. |
-| `run.tsv`, `inputs.tsv`, `session-info.txt` | Run settings and code checksums, absolute input paths and MD5 checksums, and R session details. `run.tsv` also records software versions and the Git revision when available. |
+| `run.tsv`, `inputs.tsv`, `session-info.txt` | Run settings and code checksums, absolute input paths and SHA-256 checksums, and R session details. `run.tsv` also records software versions and the Git revision when available. |
 
 `<mode>` is either `singleSNPs` or `haplotypes`. The sample QC column `Heterozygosity` uses all assayed loci as the denominator. `HeterozygosityCalled` uses called loci. The balance score `conScore` is the fraction of eligible diploid heterozygotes with a two-sided balance-test p-value at or below 0.05. `BalanceEligible` gives that denominator. The locus average read depth uses samples with positive depth. An undefined proportion is written as `NA`.
 

@@ -81,7 +81,7 @@ if ($workers > 1 || $retries || length($checkpoint_dir) || $input_digests) {
         my @implementation = ($0, map { $INC{$_} } sort grep { m{^GTscore/} } keys %INC);
         my @code = map { scalar file_digest($_) } @implementation;
         $signature = sha256_hex(encode_json([
-            $panel_digest, @code, "$^V", $batch_size, $order,
+            $panel_digest, @code, "$^V", $order,
             map { $_ ? 1 : 0 } ($full, $print_matched, $print_discarded),
         ]));
     }

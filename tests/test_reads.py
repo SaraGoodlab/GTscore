@@ -193,7 +193,7 @@ class ReadTests(unittest.TestCase):
         for prefix, extra_options, hits in [
             ("parallel_", ("--workers", "2"), None),
             ("resumed_", (*checkpoint, "--workers", "2"), 2),
-            ("cached_", checkpoint, 3),
+            ("cached_", (*checkpoint, "--batchSize", "10"), 3),
             ("budgeted_", (*checkpoint, "--workers", "3", "--sequenceBudget", "2"), 3),
             ("serial_", (), None),
         ]:

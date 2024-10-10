@@ -330,6 +330,25 @@ class ReadTests(unittest.TestCase):
             ["s", "L1_1", partial, "1"], ["s", "L1_1", good, "1"], ["s", "L1_2", good, "1"],
         ])
 
+    def test_match_reads_merges_sorted_batches_in_both_modes(self):
+        panel = (
+            "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
+            "L10\t2\t2\tA\tC\tTCTCTC\tTCTCTG\tAAAA\n"
+        )
+        reads = ("AAAACCCCCC", "AAAATCTCTC", "aaaacccccc")
+        self.write("s.fq", "".join(fastq(sequence) for sequence in reads) * 20)
+        counted = self.count(panel, "s.fq\n")
+        self.assertEqual(counted.returncode, 0, counted.stderr)
+        for mode in ("primer", "primerProbe"):
+            options = ("-p", "panel.tsv", "--files", "samples.tsv", "--matchType", mode)
+            whole = self.run_perl("matchReads.pl", *options)
+            batched = self.run_perl("matchReads.pl", *options, "--batchSize", "1", "--prefix", "batch_")
+            self.assertEqual(whole.returncode, 0, whole.stderr)
+            self.assertEqual(batched.returncode, 0, batched.stderr)
+            name = f"matchedReads_{mode}Aligned.txt"
+            self.assertEqual((self.output / name).read_bytes(), (self.output / ("batch_" + name)).read_bytes())
+            self.assertIn("40", [row[-1] for row in self.table(name)[1:]])
+
     def test_shared_primer_reports_matching_locus_deterministically(self):
         panel = (
             "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"

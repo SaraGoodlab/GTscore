@@ -35,7 +35,8 @@ sub count_sample {
 
     my $count_sequence = sub {
         my ($sequence, $count) = @_;
-        my ($category, $loci, $matches, $complete) = classify_read($panel, $sequence);
+        my $result = classify_read($panel, $sequence);
+        my ($category, $loci, $matches, $complete) = @$result{qw(category loci matches complete)};
         $totals{$category} += $count;
         $locus_counts{$loci->[0]}{primer} += $count if @$loci == 1;
         if ($category eq 'matched') {

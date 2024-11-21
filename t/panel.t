@@ -28,11 +28,10 @@ my @cases = (
     ['AATTCGC', 'matched', ['long'], [['long_1', 'A']], 1],
 );
 for my $case (@cases) {
-    my ($sequence, @expected) = @$case;
-    my @actual = classify_read($panel, lc $sequence);
-    $actual[3] = !!$actual[3] if @actual == 4;
-    $expected[3] = !!$expected[3] if @expected == 4;
-    is_deeply(\@actual, \@expected, "$sequence: $expected[0]");
+    my ($sequence, $category, $loci, $matches, $complete) = @$case;
+    my $expected = { category => $category, loci => $loci, matches => $matches // [],
+                     complete => $complete // 0 };
+    is_deeply(classify_read($panel, lc $sequence), $expected, "$sequence: $category");
 }
 is_deeply([map { $_->{id} } primer_loci($panel, 'aattcgc')], [qw(long short shared)],
           'primer candidates are ordered by decreasing prefix length');

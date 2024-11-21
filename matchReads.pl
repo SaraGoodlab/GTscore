@@ -48,8 +48,8 @@ for my $entry (sort { $a->[0] cmp $b->[0] } @samples) {
             if ($match_type eq 'primer') {
                 @loci = map { $_->{id} } primer_loci($panel, $sequence);
             } else {
-                my ($category, undef, $hits) = classify_read($panel, $sequence);
-                @loci = map { $_->[0] } @$hits if $category eq 'matched';
+                my $result = classify_read($panel, $sequence);
+                @loci = map { $_->[0] } @{$result->{matches}};
             }
             push @{$by_locus{$_}}, $sequence for @loci;
         }

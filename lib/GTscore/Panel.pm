@@ -209,14 +209,16 @@ sub classify_read {
         }
         next unless @supported;
         if (@supported > 1 || $supported[0]{conflict}) {
-            return ('ambiguous', [map { $_->{locus}{id} } @supported]);
+            return { category => 'ambiguous', loci => [map { $_->{locus}{id} } @supported],
+                     matches => [], complete => 0 };
         }
         my ($hit) = @supported;
-        return ('matched', [$hit->{locus}{id}], $hit->{matches},
-                @{$hit->{matches}} == @{$hit->{locus}{snps}});
+        return { category => 'matched', loci => [$hit->{locus}{id}], matches => $hit->{matches},
+                 complete => @{$hit->{matches}} == @{$hit->{locus}{snps}} ? 1 : 0 };
     }
-    return ('off_target', []) unless $primer_candidates;
-    return ('primer_only', [map { $_->{locus}{id} } @$primer_candidates]);
+    return { category => 'off_target', loci => [], matches => [], complete => 0 } unless $primer_candidates;
+    return { category => 'primer_only', loci => [map { $_->{locus}{id} } @$primer_candidates],
+             matches => [], complete => 0 };
 }
 
 1;

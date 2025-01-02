@@ -4,6 +4,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use Getopt::Long qw(GetOptions);
+use GTscore::IUPAC qw(%EXPAND);
 use GTscore::IO qw(open_input read_line validate_id stage_directory publish_outputs output_handle close_output);
 
 my ($reference_file, $matched_file, $prefix, $match_type, $out) = ('', '', '', 'primerProbe', '.');
@@ -15,11 +16,6 @@ GetOptions('amplicons=s' => \$reference_file, 'matchedSeqs=s' => \$matched_file,
 if ($help) { print $usage; exit 0; }
 die $usage unless length($reference_file) && length($matched_file) && $match_type =~ /\A(?:primer|primerProbe)\z/;
 validate_id($prefix, 'output prefix') if length $prefix;
-
-my %base = (
-    A => 'A', C => 'C', G => 'G', T => 'T', R => 'AG', Y => 'CT', S => 'CG', W => 'AT',
-    K => 'GT', M => 'AC', B => 'CGT', D => 'AGT', H => 'ACT', V => 'ACG', N => 'ACGT', '-' => '-',
-);
 
 sub reference_sequences {
     my ($path) = @_;
@@ -84,7 +80,7 @@ while (defined(my $line = read_line($fh))) {
     for my $i (0..$overlap-1) {
         my $query = substr($sequence, $i, 1);
         next unless $query =~ /^[ACGT-]$/;
-        my $expected = $base{substr($ref, $i, 1)};
+        my $expected = $EXPAND{substr($ref, $i, 1)};
         $positions->[$i] += $count if index($expected, $query) < 0;
     }
 }

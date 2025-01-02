@@ -5,6 +5,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib";
 use Excel::Writer::XLSX;
 use Excel::Writer::XLSX::Utility qw(xl_rowcol_to_cell);
+use GTscore::IUPAC qw(%EXPAND);
 use GTscore::IO qw(open_input read_line);
 
 # Format the alignment TSV from alignMatchedSeqs() as a workbook.
@@ -38,20 +39,15 @@ my $centered = $workbook->add_format();
 $centered->set_align('center');
 
 # The workbook computes the consensus in Excel so it updates after edits.
-my @consensus = (
-    ['-', '-'], ['N', 'ACGT'], ['V', 'ACG'], ['H', 'ACT'], ['D', 'AGT'], ['B', 'CGT'],
-    ['W', 'AT'], ['S', 'GC'], ['M', 'AC'], ['K', 'GT'], ['Y', 'CT'], ['R', 'AG'],
-    ['T', 'T'], ['G', 'G'], ['C', 'C'], ['A', 'A'],
-);
+my @consensus = qw(- N V H D B W S M K Y R T G C A);
 $worksheet->write(0, 0, 'Consensus');
 for my $column (1 .. $columns - 1) {
     my $first = xl_rowcol_to_cell(1, $column);
     my $last = xl_rowcol_to_cell(scalar @sequences, $column);
     my %present = map { $_ => qq(COUNTIF($first:$last,"$_")>0) } qw(A C G T -);
     my $formula = '0';
-    for my $rule (reverse @consensus) {
-        my ($code, $bases) = @$rule;
-        my @checks = map { $present{$_} } split '', $bases;
+    for my $code (reverse @consensus) {
+        my @checks = map { $present{$_} } split '', $EXPAND{$code};
         my $condition = @checks == 1 ? $checks[0] : 'AND(' . join(',', @checks) . ')';
         $formula = qq(IF($condition,"$code",$formula));
     }

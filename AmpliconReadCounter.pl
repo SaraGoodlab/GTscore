@@ -18,19 +18,19 @@ use GTscore::CountTables;
 use GTscore::SampleJobs qw(file_digest file_stamp run_sample_jobs read_sample_result);
 
 my ($panel_file, $manifest, $prefix, $input_dir, $output_dir) = ('', '', '', '', '.');
-my ($format, $order) = ('fq', 'alphabetical');
+my ($format, $order) = ('auto', 'alphabetical');
 my $batch_size = 25000;
 my ($workers, $retries, $sequence_budget, $checkpoint_dir) = (1, 0, 0, '');
 my ($full, $print_matched, $print_discarded, $input_digests, $help);
-my $usage = "Usage: perl AmpliconReadCounter.pl -p panel.tsv --files samples.tsv\n"
-          . "    [--inDir DIR] [--outDir DIR] [--i fq|fastqgz|auto] [--prefix PREFIX]\n"
+my $usage = "Usage: perl AmpliconReadCounter.pl --panel panel.tsv --samples samples.tsv\n"
+          . "    [--in-dir DIR] [--out-dir DIR] [--input-format auto|fq|fastqgz (default auto)] [--prefix PREFIX]\n"
           . "    [--useFullPrimer] [--alleleOrder original|alphabetical] [--printMatched] [--printDiscarded]\n"
           . "    [--batchSize N] (distinct sequences per batch per worker, default 25000)\n"
           . "    [--workers N] [--checkpointDir DIR] [--retries N] (defaults: 1 worker, 0 retries)\n"
           . "    [--sequenceBudget N] (distinct sequences across workers, 0 disables the limit)\n"
           . "    [--inputDigests] (write FASTQ SHA-256 digests for provenance)\n";
-GetOptions('p=s' => \$panel_file, 'files=s' => \$manifest, 'prefix=s' => \$prefix,
-           'inDir=s' => \$input_dir, 'outDir=s' => \$output_dir, 'i=s' => \$format,
+GetOptions('p|panel=s' => \$panel_file, 'files|samples=s' => \$manifest, 'prefix=s' => \$prefix,
+           'inDir|in-dir=s' => \$input_dir, 'outDir|out-dir=s' => \$output_dir, 'i|input-format=s' => \$format,
            'useFullPrimer' => \$full, 'alleleOrder=s' => \$order,
            'printMatched' => \$print_matched, 'printDiscarded' => \$print_discarded,
            'batchSize=i' => \$batch_size,

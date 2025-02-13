@@ -102,7 +102,7 @@ class ReadTests(unittest.TestCase):
         (self.directory / "s.a.fastq.gz").write_bytes(gzip.compress(a.encode()) + gzip.compress(c.encode()))
         (self.directory / "s.b.fastq.gz").write_bytes(gzip.compress(c.encode()))
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
-        result = self.count(panel, "s.a.fastq.gz\ns.b.fastq.gz\n", "--i", "fastqgz")
+        result = self.count(panel, "s.a.fastq.gz\ns.b.fastq.gz\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.table("AlleleReads_singleSNPs.txt"), [["", "s.a", "s.b"], ["L1_1", "1,1", "0,1"]])
 
@@ -340,7 +340,7 @@ class ReadTests(unittest.TestCase):
         counted = self.count(panel, "s.fq\n")
         self.assertEqual(counted.returncode, 0, counted.stderr)
         for mode in ("primer", "primerProbe"):
-            options = ("-p", "panel.tsv", "--files", "samples.tsv", "--matchType", mode)
+            options = ("--panel", "panel.tsv", "--samples", "samples.tsv", "--matchType", mode)
             whole = self.run_perl("matchReads.pl", *options)
             batched = self.run_perl("matchReads.pl", *options, "--batchSize", "1", "--prefix", "batch_")
             self.assertEqual(whole.returncode, 0, whole.stderr)

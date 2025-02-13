@@ -204,8 +204,8 @@ Optional flags:
 - –prefix optional prefix for output file names
 - –inDir option to specify directory containing sequence data
 - –outDir option to specify directory for output files
-- –i input type. Use `fq` (default), `fastqgz` for gzip, or `auto` to
-  detect compression by filename.
+- –i input type. Use `auto` (default) to detect gzip by
+  filename, or select `fq` or `fastqgz` explicitly.
 - –useFullPrimer option to use the full primer for counting reads rather
   than the trimmed primer
 - –alleleOrder option to specify order of alleles output in locusTable

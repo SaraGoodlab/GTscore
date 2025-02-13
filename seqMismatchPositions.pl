@@ -10,9 +10,9 @@ use GTscore::IO qw(open_input read_line validate_id stage_directory publish_outp
 my ($reference_file, $matched_file, $prefix, $match_type, $out) = ('', '', '', 'primerProbe', '.');
 my $help;
 my $usage = "Usage: perl seqMismatchPositions.pl --amplicons reference.fasta --matchedSeqs matched.tsv\n"
-          . "    [--matchType primer|primerProbe] [--prefix PREFIX] [--outDir DIR]\n";
+          . "    [--matchType primer|primerProbe] [--prefix PREFIX] [--out-dir DIR]\n";
 GetOptions('amplicons=s' => \$reference_file, 'matchedSeqs=s' => \$matched_file, 'prefix=s' => \$prefix,
-           'matchType=s' => \$match_type, 'outDir=s' => \$out, 'help' => \$help) && !@ARGV or die $usage;
+           'matchType=s' => \$match_type, 'outDir|out-dir=s' => \$out, 'help' => \$help) && !@ARGV or die $usage;
 if ($help) { print $usage; exit 0; }
 die $usage unless length($reference_file) && length($matched_file) && $match_type =~ /\A(?:primer|primerProbe)\z/;
 validate_id($prefix, 'output prefix') if length $prefix;

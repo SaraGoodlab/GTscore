@@ -206,7 +206,7 @@ perl AmpliconReadCounter.pl -p panel.tsv --files samples.tsv --inDir reads \
   --outDir read-counts --i auto --printMatched --printDiscarded
 ```
 
-`--printMatched` writes `<sample>_matchedReads.txt`. `--printDiscarded` writes `<sample>_unmatchedReads.txt` for primer-only and off-target sequences, and `<sample>_ambiguousReads.txt` for ambiguous sequences. Listing rows contain a unique sequence and its summed count for that sample. For parallel or resumable counting, the Perl flags are `--workers`, `--batchSize`, `--sequenceBudget`, `--checkpointDir`, and `--retries`. The default input format for the standalone counter is `fq`. Use `--i auto` for a mix of plain and gzip files.
+`--printMatched` writes `<sample>_matchedReads.txt`. `--printDiscarded` writes `<sample>_unmatchedReads.txt` for primer-only and off-target sequences, and `<sample>_ambiguousReads.txt` for ambiguous sequences. Listing rows contain a unique sequence and its summed count for that sample. For parallel or resumable counting, the Perl flags are `--workers`, `--batchSize`, `--sequenceBudget`, `--checkpointDir`, and `--retries`. The FASTQ tools default to `auto`. Use `--input-format` (alias `--i`) to force `fq` or `fastqgz`. The counter and matcher accept `--panel` (alias `-p`), `--samples` (alias `--files`), and `--in-dir` (alias `--inDir`). The Perl tools that accept `--outDir` also accept `--out-dir`.
 
 ### Locus diagnostics and mismatch plots
 

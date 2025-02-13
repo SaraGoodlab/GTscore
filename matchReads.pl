@@ -11,15 +11,15 @@ use GTscore::Counter qw(each_sequence_batch);
 use GTscore::DetailRuns qw(add_detail_run finish_detail_runs);
 
 my ($panel_file, $manifest, $prefix, $input_dir, $output_dir) = ('', '', '', '', '.');
-my ($format, $match_type) = ('fq', 'primerProbe');
+my ($format, $match_type) = ('auto', 'primerProbe');
 my ($full, $help);
 my $batch_size = 25000;
-my $usage = "Usage: perl matchReads.pl -p panel.tsv --files samples.tsv [--matchType primer|primerProbe]\n"
-          . "    [--inDir DIR] [--outDir DIR] [--i fq|fastqgz|auto] [--prefix PREFIX] [--useFullPrimer]\n"
+my $usage = "Usage: perl matchReads.pl --panel panel.tsv --samples samples.tsv [--matchType primer|primerProbe]\n"
+          . "    [--in-dir DIR] [--out-dir DIR] [--input-format auto|fq|fastqgz (default auto)] [--prefix PREFIX] [--useFullPrimer]\n"
           . "    [--batchSize N] (distinct sequences per batch, default 25000)\n";
-GetOptions('p=s' => \$panel_file, 'files=s' => \$manifest, 'prefix=s' => \$prefix,
-           'matchType=s' => \$match_type, 'inDir=s' => \$input_dir, 'outDir=s' => \$output_dir,
-           'i=s' => \$format, 'batchSize=i' => \$batch_size, 'useFullPrimer' => \$full, 'help' => \$help) && !@ARGV or die $usage;
+GetOptions('p|panel=s' => \$panel_file, 'files|samples=s' => \$manifest, 'prefix=s' => \$prefix,
+           'matchType=s' => \$match_type, 'inDir|in-dir=s' => \$input_dir, 'outDir|out-dir=s' => \$output_dir,
+           'i|input-format=s' => \$format, 'batchSize=i' => \$batch_size, 'useFullPrimer' => \$full, 'help' => \$help) && !@ARGV or die $usage;
 if ($help) { print $usage; exit 0; }
 die $usage unless length($panel_file) && length($manifest) && $match_type =~ /\A(?:primer|primerProbe)\z/;
 die "--batchSize requires a positive integer\n" unless $batch_size > 0;

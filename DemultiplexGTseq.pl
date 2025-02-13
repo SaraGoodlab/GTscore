@@ -9,9 +9,9 @@ use GTscore::IO qw(read_fastq open_input read_line validate_id stage_directory
                    publish_outputs output_handle close_output);
 
 my ($barcode_file, $sequence_file, $output_dir, $format, $help) = ('', '', '.', 'auto', 0);
-my $usage = "Usage: perl DemultiplexGTseq.pl -b barcodes.tsv -s reads.fastq [--outDir DIR] [--i fq|fastqgz|auto]\n";
-GetOptions('b=s' => \$barcode_file, 's=s' => \$sequence_file, 'outDir=s' => \$output_dir,
-           'i=s' => \$format, 'help' => \$help) && !@ARGV or die $usage;
+my $usage = "Usage: perl DemultiplexGTseq.pl -b barcodes.tsv -s reads.fastq [--out-dir DIR] [--input-format auto|fq|fastqgz (default auto)]\n";
+GetOptions('b=s' => \$barcode_file, 's=s' => \$sequence_file, 'outDir|out-dir=s' => \$output_dir,
+           'i|input-format=s' => \$format, 'help' => \$help) && !@ARGV or die $usage;
 if ($help) { print $usage; exit 0; }
 die $usage unless length($barcode_file) && length($sequence_file);
 

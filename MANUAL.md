@@ -98,6 +98,7 @@ The counter first checks the start of the read against the listed primers. By de
 | Option | Effect |
 | --- | --- |
 | `--mode singleSNPs`, `haplotypes`, or `both` | Choose which genotypes to call. The default is `singleSNPs`. `both` requires FASTQ inputs. |
+| `--max-haplotype-snps N` | Cap SNPs per locus during FASTQ counting (default 8). Increasing the cap allows larger allele tables and may require substantially more memory for genotype calling. |
 | `--allele-order alphabetical` or `original` | Set SNP table allele order. The default is `alphabetical`. Haplotype labels are sorted. |
 | `--p-thresh 0.05` | Set the likelihood-ratio p-value cutoff. With multiple genotype candidates, a call must pass the cutoff. Lower values are more stringent. |
 | `--epsilon 0.01` | Set the caller’s modeled error rate. |

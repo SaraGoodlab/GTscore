@@ -10,6 +10,7 @@ gt_pipeline_usage <- function() {
     "    --use-full-primer --allele-order alphabetical|original --batch-size N (default 25000)\n",
     "    --workers N --checkpoint-dir DIR --retries N (defaults: 1 worker, 0 retries)\n",
     "    --sequence-budget N (distinct sequences across workers, 0 disables the limit)\n",
+    "    --max-haplotype-snps N (maximum SNPs per haplotype locus, default 8)\n",
     "    --p-thresh VALUE --epsilon VALUE --correct-reads --call-diagnostics\n",
     "    --genepop --rubias [--metadata FILE] --plots --duplicates\n",
     "    --qc-report [--read-summary FILE]  Write one HTML QC report\n",
@@ -22,7 +23,7 @@ gt_pipeline_options <- function(args) {
   options <- list(out_dir = "", locus_table = "", allele_reads = "", panel = "", samples = "",
                   in_dir = "", input_format = "auto", mode = "singleSNPs", use_full_primer = FALSE,
                   allele_order = "alphabetical", batch_size = 25000, workers = 1,
-                  checkpoint_dir = "", retries = 0, sequence_budget = 0,
+                  checkpoint_dir = "", retries = 0, sequence_budget = 0, max_haplotype_snps = NA_real_,
                   p_thresh = 0.05, epsilon = 0.01, correct_reads = FALSE, call_diagnostics = FALSE,
                   genepop = FALSE, rubias = FALSE, metadata = "", plots = FALSE, duplicates = FALSE,
                   qc_report = FALSE, read_summary = "",
@@ -120,6 +121,10 @@ gt_pipeline_validate <- function(options, core) {
                  nzchar(options$checkpoint_dir))) {
     stop("Worker, checkpoint, retry and sequence budget options apply to FASTQ inputs", call. = FALSE)
   }
+  if (!is.na(options$max_haplotype_snps)) {
+    if (tables) stop("--max-haplotype-snps applies to FASTQ inputs", call. = FALSE)
+    core$gt_validate_integer(options$max_haplotype_snps, "--max-haplotype-snps")
+  }
   if (tables && mode == "both") stop("--mode both requires FASTQ inputs", call. = FALSE)
   if (options$correct_reads && mode == "haplotypes") stop("--correct-reads requires SNP counts", call. = FALSE)
   if (nzchar(options$read_summary) && !options$qc_report) {
@@ -185,6 +190,9 @@ gt_pipeline_count <- function(options, stage, script_dir) {
                  "--workers", format(options$workers, scientific = FALSE, trim = TRUE),
                  "--retries", format(options$retries, scientific = FALSE, trim = TRUE),
                  "--sequenceBudget", format(options$sequence_budget, scientific = FALSE, trim = TRUE))
+  if (!is.na(options$max_haplotype_snps)) {
+    arguments <- c(arguments, "--max-haplotype-snps", format(options$max_haplotype_snps, scientific = FALSE, trim = TRUE))
+  }
   if (nzchar(options$checkpoint_dir)) arguments <- c(arguments, "--checkpointDir", options$checkpoint_dir)
   if (nzchar(options$in_dir)) arguments <- c(arguments, "--inDir", options$in_dir)
   if (options$use_full_primer) arguments <- c(arguments, "--useFullPrimer")

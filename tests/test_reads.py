@@ -162,6 +162,17 @@ class ReadTests(unittest.TestCase):
         ])
         self.assertEqual(self.table("batched_GTscore_locusSummary.txt")[1], ["L1", "38", "19", "0.50", "9"])
 
+    def test_counter_checks_haplotype_size_before_enumeration(self):
+        panel = "".join(f"L1\t2\t{i}\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n" for i in range(1, 10))
+        self.write("s.fq", "")
+        result = self.count(panel, "s.fq\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Locus L1 has 9 SNPs, exceeding the haplotype limit of 8", result.stderr)
+        self.assertEqual(list(self.output.iterdir()), [])
+        override = self.count(panel, "s.fq\n", "--max-haplotype-snps", "9")
+        self.assertEqual(override.returncode, 0, override.stderr)
+        self.assertEqual(len(self.table("LocusTable_haplotypes.txt")[1][2].split(",")), 512)
+
     def test_counter_rejects_nonpositive_batch_size(self):
         panel = "L1\t2\t1\tA\tC\tCCCCCC\tCCCCCG\tAAAA\n"
         self.write("s.fq", fastq("AAAACCCCCC"))

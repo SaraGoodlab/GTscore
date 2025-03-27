@@ -27,7 +27,7 @@ sub compile_probe {
 }
 
 sub load_panel {
-    my ($file, $full_primer, $allele_order) = @_;
+    my ($file, $full_primer, $allele_order, $max_haplotype_snps) = @_;
     die "Allele order must be alphabetical or original\n"
         unless $allele_order eq 'alphabetical' || $allele_order eq 'original';
     my $fh = open_input($file);
@@ -116,6 +116,14 @@ sub load_panel {
         delete $locus->{assays};
         @{$locus->{snps}} = sort { $a->{pos} <=> $b->{pos} } @{$locus->{snps}};
         $_->{ploidy} = $locus->{ploidy} for @{$locus->{snps}};
+    }
+    if (defined $max_haplotype_snps) {
+        for my $locus (@loci) {
+            my $size = scalar @{$locus->{snps}};
+            die "Locus $locus->{id} has $size SNPs, exceeding the haplotype limit of $max_haplotype_snps; "
+                . "adjust --max-haplotype-snps to allow more SNPs.\n" if $size > $max_haplotype_snps;
+        }
+        $_->{alleles} = haplotype_alleles($_) for @loci;
     }
     my %by_primer;
     for my $prefix (keys %groups) {

@@ -7,8 +7,8 @@ render_readme <- function(repository, output) {
   if (!dir.create(stage)) stop("Could not create a documentation workspace", call. = FALSE)
   on.exit(unlink(stage, recursive = TRUE))
 
-  inputs <- c("README.Rmd", "GTscore.R", "LocusTable_singleSNPs.txt",
-              "AlleleReads_singleSNPs.txt", "GTscore_individualSummary.txt")
+  inputs <- c("README.Rmd", "GTscore.R", "example/LocusTable_singleSNPs.txt",
+              "example/AlleleReads_singleSNPs.txt", "example/GTscore_individualSummary.txt")
   guides <- c("MANUAL.md", "DEPENDENCIES.md", "GTScoreDocumentation V1.3.docx",
               "renv.lock", "docs/renv.lock")
   figures <- file.path("docs", "figures", list.files(file.path(repository, "docs", "figures")))
@@ -34,7 +34,8 @@ render_readme <- function(repository, output) {
 
   if (!dir.create(output, recursive = TRUE)) stop("Could not create ", output, call. = FALSE)
   copy_files(c("README.md", file.path("tools", plots)), stage, output)
-  copy_files(c(figures, guides), repository, output)
+  examples <- file.path("example", list.files(file.path(repository, "example")))
+  copy_files(c(figures, guides, examples), repository, output)
   message("Built ", file.path(output, "README.md"))
 }
 

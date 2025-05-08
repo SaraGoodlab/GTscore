@@ -16,13 +16,13 @@ This manual covers the SaraGoodlab fork’s command-line workflow and R function
 
 Run commands from the repository root. Install R with `ggplot2` and a Perl installation with `IO::Uncompress::Gunzip`. A Perl build with `fork` support is required for parallel counting. The dependency guide explains how to restore the pinned R environment and install the optional alignment tools. [Dependency guide](DEPENDENCIES.md)
 
-The repository includes Chinook salmon allele counts and a matching locus table. Run this example to try the genotype caller and QC report with the bundled data.
+The `example/` directory contains Chinook salmon count tables, read summaries, and the panel and sample manifest. Run this example to try the genotype caller and QC report with the bundled data.
 
 ```bash
 Rscript GTscore_pipeline.R \
-  --locus-table LocusTable_singleSNPs.txt --allele-reads AlleleReads_singleSNPs.txt \
+  --locus-table example/LocusTable_singleSNPs.txt --allele-reads example/AlleleReads_singleSNPs.txt \
   --out-dir example-results --qc-report --call-diagnostics \
-  --read-summary GTscore_individualSummary.txt
+  --read-summary example/GTscore_individualSummary.txt
 ```
 
 Open `example-results/QC_report.html` in a browser. The output directory must be new for every completed pipeline run. The [README](README.md#about-the-data) describes the example data and shows the resulting plots.
@@ -186,8 +186,8 @@ read_tsv <- function(path, row_names = NULL) {
              colClasses = "character", quote = "", comment.char = "")
 }
 
-loci <- read_tsv("LocusTable_singleSNPs.txt")
-reads <- prepareAlleleCounts(loci, read_tsv("AlleleReads_singleSNPs.txt", 1L))
+loci <- read_tsv("example/LocusTable_singleSNPs.txt")
+reads <- prepareAlleleCounts(loci, read_tsv("example/AlleleReads_singleSNPs.txt", 1L))
 calls <- polyGen(loci, reads, p_thresh = 0.05, epsilon = 0.01)
 locus_qc <- summarizeGTscore(reads, loci, calls)
 sample_qc <- summarizeSamples(calls, reads, loci)

@@ -14,7 +14,7 @@ results directory must be new.
 
 ``` bash
 Rscript /path/to/GTscore/GTscore_pipeline.R \
-  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
   --out-dir results --mode both --genepop
 ```
 
@@ -36,7 +36,7 @@ merge batches and preserve one sorted row per sequence.
 
 ``` bash
 Rscript /path/to/GTscore/GTscore_pipeline.R \
-  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
   --out-dir results --mode both --workers 4 --sequence-budget 100000 \
   --checkpoint-dir count-checkpoints --retries 1
 ```
@@ -121,7 +121,7 @@ report embeds the data for these plots, so its size grows with the
 number of biallelic calls.
 
 FASTQ runs include read assignment automatically. For a run from count
-tables, pass `--read-summary GTscore_individualSummary.txt` to include
+tables, pass `--read-summary example/GTscore_individualSummary.txt` to include
 the original read assignment. Add `--duplicates` to show duplicate
 candidates. When no pair thresholds are supplied, the report uses the
 example screening values of 80% genotype match and 75% shared loci. You
@@ -222,16 +222,16 @@ create a folder with the sampleFiles.txt file containing names of all
 the samples you’d like to genotype
 
 You can run AmpliconReadCounter.pl from the command line using the
-following example: perl AmpliconReadCounter.pl -p primerProbeFile.txt
-–files sampleFiles.txt
+following example: perl AmpliconReadCounter.pl -p example/primerProbeFile.txt
+–files example/sampleFiles.txt
 
 If you prefer to run this through R then you can use the following
 example:
 
 ``` r
 system2("perl",
-        args=shQuote(c("AmpliconReadCounter.pl", "-p", "primerProbeFile.txt",
-                       "--files", "sampleFiles.txt", "--inDir", "samples")))
+        args=shQuote(c("AmpliconReadCounter.pl", "-p", "example/primerProbeFile.txt",
+                       "--files", "example/sampleFiles.txt", "--inDir", "samples")))
 ```
 
 AmpliconReadCounter.pl outputs a LocusTable file and an AlleleReads file
@@ -251,8 +251,8 @@ The default names for these files are:
 source("GTscore.R")
 
 #load locus table and allele reads file
-singleSNP_locusTable<-read.delim("LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
-singleSNP_alleleReads<-read.delim("AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
+singleSNP_locusTable<-read.delim("example/LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
+singleSNP_alleleReads<-read.delim("example/AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
 
 head(singleSNP_locusTable)
 ```
@@ -349,7 +349,7 @@ polyGenResults_singleSNP[1:5,1:5]
 Load the bundled sample read summary.
 
 ``` r
-GTscore_individualSummary<-read.delim("GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
+GTscore_individualSummary<-read.delim("example/GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
 
 head(GTscore_individualSummary)
 ```

@@ -22,7 +22,7 @@ Install the [core dependencies](DEPENDENCIES.md), then run the command-line work
 
 ```bash
 Rscript /path/to/GTscore/GTscore_pipeline.R \
-  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
   --out-dir results --mode both --genepop
 ```
 
@@ -34,7 +34,7 @@ The read counter processes up to 25,000 distinct sequences per batch by default.
 
 ```bash
 Rscript /path/to/GTscore/GTscore_pipeline.R \
-  --panel primerProbeFile.txt --samples sampleFiles.txt --in-dir samples \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
   --out-dir results --mode both --workers 4 --sequence-budget 100000 \
   --checkpoint-dir count-checkpoints --retries 1
 ```
@@ -63,7 +63,7 @@ For Genepop, the default export includes diploid loci. The legacy `exportParalog
 
 Add `--qc-report` to write one `QC_report.html` for the run, including both SNP and haplotype results when using `--mode both`. Open it in a browser to filter sample and locus tables by ID, call rate, or allele imbalance. **Inspect** draws a read-count scatterplot on demand for a biallelic locus or for a sample across diploid biallelic loci. The report embeds the data for these plots, so its size grows with the number of biallelic calls.
 
-FASTQ runs include read assignment automatically. For a run from count tables, pass `--read-summary GTscore_individualSummary.txt` to include the original read assignment. Add `--duplicates` to show duplicate candidates. When no pair thresholds are supplied, the report uses the example screening values of 80% genotype match and 75% shared loci. You can override either value with `--min-match` or `--min-common`. The report shows up to 100 candidates per analysis mode and links to the duplicate TSV.
+FASTQ runs include read assignment automatically. For a run from count tables, pass `--read-summary example/GTscore_individualSummary.txt` to include the original read assignment. Add `--duplicates` to show duplicate candidates. When no pair thresholds are supplied, the report uses the example screening values of 80% genotype match and 75% shared loci. You can override either value with `--min-match` or `--min-common`. The report shows up to 100 candidates per analysis mode and links to the duplicate TSV.
 
 Add `--call-diagnostics` to write `callDiagnostics_singleSNPs.tsv`, `callDiagnostics_haplotypes.tsv`, or both. The TSV includes one row per locus and sample with read depth, the final genotype, the natural-log likelihood gap between the best and second-best genotypes, the likelihood-ratio p-value, and the no-call reason. Depth reflects the counts used by the caller, including corrections when enabled. You can also pass `diagnostics_file = "calls.tsv"` to `polyGen()` in R.
 
@@ -128,15 +128,15 @@ AmpliconReadCounter.pl can be run on the command line or called from R
 create a folder with the sampleFiles.txt file containing names of all the samples you'd like to genotype
 
 You can run AmpliconReadCounter.pl from the command line using the following example:
-  perl AmpliconReadCounter.pl -p primerProbeFile.txt --files sampleFiles.txt
+  perl AmpliconReadCounter.pl -p example/primerProbeFile.txt --files example/sampleFiles.txt
 
 
 If you prefer to run this through R then you can use the following example:
 
 ```{r count reads for amplicons, eval=FALSE}
 system2("perl",
-        args=shQuote(c("AmpliconReadCounter.pl", "-p", "primerProbeFile.txt",
-                       "--files", "sampleFiles.txt", "--inDir", "samples")))
+        args=shQuote(c("AmpliconReadCounter.pl", "-p", "example/primerProbeFile.txt",
+                       "--files", "example/sampleFiles.txt", "--inDir", "samples")))
 
 ```
   
@@ -157,8 +157,8 @@ The default names for these files are:
 source("GTscore.R")
 
 #load locus table and allele reads file
-singleSNP_locusTable<-read.delim("LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
-singleSNP_alleleReads<-read.delim("AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
+singleSNP_locusTable<-read.delim("example/LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
+singleSNP_alleleReads<-read.delim("example/AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
 
 head(singleSNP_locusTable)
 singleSNP_alleleReads[1:5,1:5]
@@ -215,7 +215,7 @@ polyGenResults_singleSNP[1:5,1:5]
 Load the bundled sample read summary.
 
 ```{r}
-GTscore_individualSummary<-read.delim("GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
+GTscore_individualSummary<-read.delim("example/GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
 
 head(GTscore_individualSummary)
 ```

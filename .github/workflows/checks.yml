@@ -4,6 +4,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  RENV_CONFIG_CACHE_SYMLINKS: "FALSE"
+
 jobs:
   core:
     runs-on: ubuntu-24.04
@@ -12,12 +15,16 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: '4.3.3'
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: r-library-${{ runner.os }}-${{ runner.arch }}-4.3.3-core-${{ hashFiles('renv.lock') }}
       - name: Restore pinned R packages
         run: |
           mkdir -p .deps
           export R_LIBS_USER="$PWD/.deps"
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
-          Rscript --vanilla -e 'install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
+          Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
       - name: Run tests
         run: |
           perl -MIO::Uncompress::Gunzip -e 'print "Perl $^V, Gunzip $IO::Uncompress::Gunzip::VERSION\n"'
@@ -30,6 +37,10 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: '4.3.3'
+      - uses: actions/cache@v4
+        with:
+          path: .deps
+          key: r-library-${{ runner.os }}-${{ runner.arch }}-4.3.3-alignment-${{ hashFiles('renv.lock', '.github/workflows/checks.yml') }}
       - name: Install diagnostic dependencies
         run: |
           sudo apt-get update
@@ -37,7 +48,7 @@ jobs:
           mkdir -p .deps
           export R_LIBS_USER="$PWD/.deps"
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
-          Rscript --vanilla -e 'install.packages(c("renv", "BiocManager"), repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE); BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)'
+          Rscript --vanilla -e 'for (pkg in c("renv", "BiocManager")) if (!requireNamespace(pkg, quietly=TRUE)) install.packages(pkg, repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE); BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)'
       - name: Exercise alignment and workbook export
         run: GTSCORE_TEST_MSA=1 Rscript --vanilla tests/test-diagnostics.R
 
@@ -51,12 +62,16 @@ jobs:
       - uses: r-lib/actions/setup-pandoc@v2
         with:
           pandoc-version: '3.1.3'
+      - uses: actions/cache@v4
+        with:
+          path: .deps/docs
+          key: r-library-${{ runner.os }}-${{ runner.arch }}-4.3.3-docs-${{ hashFiles('docs/renv.lock') }}
       - name: Restore documentation dependencies
         run: |
           mkdir -p .deps/docs
           export R_LIBS_USER="$PWD/.deps/docs"
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
-          Rscript --vanilla -e 'install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(lockfile="docs/renv.lock", library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
+          Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packages("renv", repos="https://cloud.r-project.org"); renv::restore(lockfile="docs/renv.lock", library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)'
       - name: Build the README in a clean workspace
         run: Rscript --vanilla scripts/render-readme.R docs-build
       - uses: actions/upload-artifact@v4

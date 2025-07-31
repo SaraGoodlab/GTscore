@@ -14,7 +14,7 @@ This manual covers the SaraGoodlab fork’s command-line workflow and R function
 
 ## Get started
 
-Run commands from the repository root. Install R with `ggplot2` and a Perl installation with `IO::Uncompress::Gunzip`. A Perl build with `fork` support is required for parallel counting. The dependency guide explains how to restore the pinned R environment and install the optional alignment tools. [Dependency guide](DEPENDENCIES.md)
+Run commands from the repository root. Install R and a Perl installation with `IO::Uncompress::Gunzip`. Install `ggplot2` if you use `--plots` or call the R plotting functions. A Perl build with `fork` support is required for parallel counting. The dependency guide explains how to restore the pinned R environment and install the optional alignment tools. [Dependency guide](DEPENDENCIES.md)
 
 The `example/` directory contains Chinook salmon count tables, read summaries, and the panel and sample manifest. Run this example to try the genotype caller and QC report with the bundled data.
 

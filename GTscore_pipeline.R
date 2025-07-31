@@ -278,8 +278,11 @@ gt_pipeline_provenance <- function(options, run, raw, script_dir) {
                       if (options$qc_report) "GTscore_report.R", file.path("lib", library_paths))
   code_hashes <- setNames(unname(tools::md5sum(file.path(script_dir, implementation))),
                          paste0("md5.", implementation))
+  ggplot_version <- if (length(find.package("ggplot2", quiet = TRUE))) {
+    as.character(packageVersion("ggplot2"))
+  } else NA_character_
   details <- c(unlist(options), code_hashes, code_revision = if (length(revision)) revision else NA_character_,
-               R = R.version.string, Perl = perl_version, ggplot2 = as.character(packageVersion("ggplot2")))
+               R = R.version.string, Perl = perl_version, ggplot2 = ggplot_version)
   gt_pipeline_tsv(data.frame(field = names(details), value = unname(details)), file.path(stage, "run.tsv"))
   gt_pipeline_tsv(run$inputs, file.path(stage, "inputs.tsv"))
   timezone <- Sys.getenv("TZ", unset = NA_character_)

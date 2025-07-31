@@ -2,7 +2,7 @@
 
 ## Core workflow
 
-The development checks used R 4.3.3, Perl 5.38.2, and IO::Uncompress::Gunzip 2.204. The Perl entry points use modules distributed with Perl. The R workflow uses ggplot2, with pinned R packages and versions in [renv.lock](renv.lock).
+The development checks used R 4.3.3, Perl 5.38.2, and IO::Uncompress::Gunzip 2.204. The Perl entry points use modules distributed with Perl. R plotting functions and the pipeline `--plots` option require ggplot2. Its version and dependencies are pinned in [renv.lock](renv.lock).
 
 To restore the R dependencies from the repository root in a Bash-compatible shell, run the following. Keep the same exported library path when invoking GTscore from another directory.
 

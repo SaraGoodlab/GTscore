@@ -218,22 +218,22 @@ gt_pipeline_mode <- function(kind, options, stage, raw, meta, core) {
   diagnostics <- if (options$call_diagnostics) file.path(stage, paste0("callDiagnostics_", kind, ".tsv"))
   calls <- core$polyGen(loci, reads, p_thresh = options$p_thresh, epsilon = options$epsilon,
                    diagnostics_file = diagnostics)
-  summaries <- core$gt_qc(calls, reads, loci)
+  summaries <- core$summarizeQC(calls, reads, loci)
   gt_pipeline_tsv(calls, file.path(stage, paste0("polyGenResults_", kind, ".txt")), row_names = TRUE)
   gt_pipeline_tsv(summaries$locus, file.path(stage, paste0("locusSummary_", kind, ".tsv")))
   gt_pipeline_tsv(summaries$sample, file.path(stage, paste0("sampleSummary_", kind, ".tsv")))
   if (options$genepop) core$exportGenepop(calls, loci, filename = file.path(stage, paste0("Genepop_", kind, ".txt")))
   if (options$rubias) core$exportRubias(calls, loci, meta, filename = file.path(stage, paste0("Rubias_", kind, ".tsv")))
   if (options$plots) {
-    core$plotGenotypes(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("locusPlots_", kind)))
-    core$plotGenotypes_sample(loci, reads, calls, "scatter", "Y", file.path(stage, paste0("samplePlots_", kind)))
+    core$plotGenotypes(loci, reads, calls, "scatter", TRUE, file.path(stage, paste0("locusPlots_", kind)))
+    core$plotGenotypes_sample(loci, reads, calls, "scatter", TRUE, file.path(stage, paste0("samplePlots_", kind)))
   }
   duplicate_result <- NULL
   if (options$duplicates) {
     min_match <- if (!is.na(options$min_match)) options$min_match
     min_common <- if (!is.na(options$min_common)) options$min_common
     collector <- if (options$qc_report) core$gt_report_duplicates(min_match, min_common)
-    core$IDduplicateSamples(calls, minMatch = min_match, minCommon = min_common,
+    core$IDduplicateSamples(calls, min_match = min_match, min_common = min_common,
                        filename = file.path(stage, paste0("duplicatePairs_", kind, ".tsv")),
                        on_pairs = collector$accept)
     if (!is.null(collector)) duplicate_result <- collector$result()

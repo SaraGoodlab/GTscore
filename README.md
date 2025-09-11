@@ -103,7 +103,7 @@ include the number of calls and balance tests. A rate with a zero
 denominator is written as `NA`.
 
 For Genepop, the default export includes diploid loci. The legacy
-`exportParalogs=TRUE` flag can include haploid loci. Genepop supports
+`export_paralogs=TRUE` flag can include haploid loci. Genepop supports
 those two ploidies. Rubias export uses diploid loci and matches sample
 metadata by unique `indiv`. [Genepop input
 format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html)
@@ -372,7 +372,8 @@ head(GTscore_individualSummary)
 summarize single SNP results for samples
 
 ``` r
-singleSNP_sampleSummary<-summarizeSamples(polyGenResults_singleSNP,prepared_singleSNP_reads,singleSNP_locusTable)
+qc <- summarizeQC(polyGenResults_singleSNP, prepared_singleSNP_reads, singleSNP_locusTable)
+singleSNP_sampleSummary <- qc$sample
 head(singleSNP_sampleSummary)
 ```
 
@@ -482,7 +483,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=conScore,y=Heterozygosi
 summarize single SNP results for loci
 
 ``` r
-singleSNP_summary<-summarizeGTscore(prepared_singleSNP_reads, singleSNP_locusTable, polyGenResults_singleSNP)
+singleSNP_summary <- qc$locus
 
 head(singleSNP_summary)
 ```
@@ -699,7 +700,7 @@ generate a full set. The three figures below are archived examples.
 
 ``` r
 #Scatter Plots can show evidence of contamination or elevated ploidy
-plotGenotypes_sample(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_sample")
+plotGenotypes_sample(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', save_plot=TRUE, save_dir="scatterPlots_sample")
 #look at plots for samples, particularly for putatively contaminated samples identified by high heterozygosity
 ```
 
@@ -734,7 +735,7 @@ Plot genotype scatterplots per locus. Run this optional command to
 generate a full set.
 
 ``` r
-plotGenotypes(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', savePlot="Y", saveDir="scatterPlots_loci")
+plotGenotypes(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', save_plot=TRUE, save_dir="scatterPlots_loci")
 ```
 
 plot histogram of contamination score for loci. An arbitrary score of
@@ -790,8 +791,8 @@ Example of a locus that has high contamination score but may be fine
 When exporting files, you can either export the full results and remove
 any poor quality samples or loci afterwards, or you can use whitelists
 or blacklists to filter during export. Both the exportGenepop and
-exportRubias functions have the following options: sampleWhitelist,
-locusWhitelist, sampleBlacklist, locusBlacklist. The whitelists are a
+exportRubias functions have the following options: sample_whitelist,
+locus_whitelist, sample_blacklist, locus_blacklist. The whitelists are a
 list of samples or loci to retain, the blacklists are lists of samples
 or loci to discard.
 
@@ -810,7 +811,7 @@ removed
 ``` r
 #example with poor quality loci and contaminated sample removed
 exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,
-              locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
+              locus_blacklist=poorQualitySNPs,sample_blacklist=contaminatedSample,
               filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop_filtered.txt"))
 ```
 
@@ -852,6 +853,6 @@ removed
 
 ``` r
 exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,
-             locusBlacklist=poorQualitySNPs,sampleBlacklist=contaminatedSample,
+             locus_blacklist=poorQualitySNPs,sample_blacklist=contaminatedSample,
              filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias_filtered.txt"))
 ```

@@ -2,6 +2,11 @@
 
 GT_ALLELE_LIST <- "^[^,[:space:]]+(,[^,[:space:]]+)*$"
 
+# Keep older argument names and partial matching while accepting exact snake_case names.
+gt_check_unused_args <- function(count) {
+  if (count) stop("Unused arguments", call. = FALSE)
+}
+
 gt_check_ids <- function(ids, size, label) {
   if (length(ids) != size || anyNA(ids) || any(!nzchar(ids))) {
     stop(label, " must have a nonempty ID for every entry", call. = FALSE)
@@ -176,10 +181,12 @@ gt_count_view <- function(loci, reads, label, samples = NULL) {
   list(samples = samples, get_locus = get_locus)
 }
 
-prepareAlleleCounts <- function(locusTable, alleleReads) {
-  loci <- gt_loci(locusTable)
-  prepared <- gt_prepare_counts(loci, alleleReads, "alleleReads")
-  if (!inherits(alleleReads, "gt_allele_counts")) return(prepared)
+prepareAlleleCounts <- function(locusTable, alleleReads, ..., locus_table = locusTable,
+                                allele_reads = alleleReads) {
+  gt_check_unused_args(...length())
+  loci <- gt_loci(locus_table)
+  prepared <- gt_prepare_counts(loci, allele_reads, "alleleReads")
+  if (!inherits(allele_reads, "gt_allele_counts")) return(prepared)
   view <- gt_count_view(loci, prepared, "alleleReads")
   gt_allele_counts(loci, view$samples, lapply(seq_len(nrow(loci)), view$get_locus))
 }
@@ -295,11 +302,13 @@ gt_call_grid <- function(loci, reads, p_thresh, epsilon, diagnostics = NULL) {
   result
 }
 
-polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, diagnostics_file = NULL) {
+polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, diagnostics_file = NULL, ...,
+                    locus_table = locusTable, read_counts = readCounts) {
+  gt_check_unused_args(...length())
   gt_validate_probability(p_thresh, "p_thresh")
   gt_validate_probability(epsilon, "epsilon", allow_one = FALSE)
-  loci <- gt_loci(locusTable)
-  prepared <- gt_prepare_counts(loci, readCounts, "readCounts")
+  loci <- gt_loci(locus_table)
+  prepared <- gt_prepare_counts(loci, read_counts, "readCounts")
   reads <- gt_count_view(loci, prepared, "readCounts")
   if (is.null(diagnostics_file)) return(gt_call_grid(loci, reads, p_thresh, epsilon))
 
@@ -316,7 +325,7 @@ polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, dia
   })
 }
 
-# Retain the single-row helper for scripts that pass a combined locus and read vector.
+# Legacy single-row helper for scripts that pass a combined locus and read vector.
 genoSetup <- function(genoData, epsilon = 0.01, p_thresh = 0.05) {
   locus <- data.frame(Locus_ID = genoData[[1]], ploidy = genoData[[2]], alleles = genoData[[3]])
   entries <- genoData[-seq_len(3)]
@@ -386,12 +395,14 @@ gt_correction_table <- function(reads, process = gt_format_counts) {
   result
 }
 
-correctReads <- function(locusTable, readCounts) {
-  gt_correction_table(gt_correct_counts(locusTable, readCounts))
+correctReads <- function(locusTable, readCounts, ..., locus_table = locusTable, read_counts = readCounts) {
+  gt_check_unused_args(...length())
+  gt_correction_table(gt_correct_counts(locus_table, read_counts))
 }
 
-campbellStyle <- function(locusTable, readCounts) {
-  gt_correction_table(gt_correct_counts(locusTable, readCounts), gt_campbell_calls)
+campbellStyle <- function(locusTable, readCounts, ..., locus_table = locusTable, read_counts = readCounts) {
+  gt_check_unused_args(...length())
+  gt_correction_table(gt_correct_counts(locus_table, read_counts), gt_campbell_calls)
 }
 
 gt_correct_row <- function(readData, process) {
@@ -403,6 +414,7 @@ gt_correct_row <- function(readData, process) {
   process(adjusted, alleles)
 }
 
+# Legacy single-row correction and calling helpers.
 readCorrection <- function(readData) gt_correct_row(readData, gt_format_counts)
 
 campbellType <- function(readData) gt_correct_row(readData, gt_campbell_calls)
@@ -436,17 +448,17 @@ gt_ratio <- function(numerator, denominator) {
   ratio
 }
 
-gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
-  if (is.null(locusTable)) {
+summarizeQC <- function(genotypes, allele_reads, locus_table = NULL) {
+  if (is.null(locus_table)) {
     calls <- gt_grid(genotypes, "genotypes")
     loci <- data.frame(Locus_ID = as.character(rownames(calls)))
   } else {
-    loci <- gt_loci(locusTable)
+    loci <- gt_loci(locus_table)
     calls <- gt_align_grid(genotypes, loci, "genotypes")
   }
   samples <- as.character(colnames(calls))
-  prepared <- gt_prepare_counts(loci, alleleReads, "alleleReads")
-  reads <- gt_count_view(loci, prepared, "alleleReads", samples)
+  prepared <- gt_prepare_counts(loci, allele_reads, "allele_reads")
+  reads <- gt_count_view(loci, prepared, "allele_reads", samples)
   depth <- matrix(0, nrow(calls), ncol(calls))
   balance <- matrix(NA_real_, nrow(calls), ncol(calls))
   heterozygous <- called <- matrix(FALSE, nrow(calls), ncol(calls))
@@ -484,7 +496,7 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
     Locus_ID = loci$Locus_ID,
     AvgReadDepth = gt_ratio(rowSums(depth), rowSums(depth > 0)),
     GenotypeRate = gt_ratio(rowSums(called), ncol(calls)),
-    minAF = min_af, majAF = max_af, alleles = if (is.null(locusTable)) rep(NA_character_, nrow(loci)) else loci$alleles,
+    minAF = min_af, majAF = max_af, alleles = if (is.null(locus_table)) rep(NA_character_, nrow(loci)) else loci$alleles,
     allFreqs = frequencies,
     conScore = gt_ratio(rowSums(balance <= 0.05, na.rm = TRUE), rowSums(!is.na(balance))),
     Called = rowSums(called),
@@ -504,12 +516,20 @@ gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
   list(locus = locus[order(locus$Locus_ID), ], sample = sample[order(sample$sample), ])
 }
 
-summarizeGTscore <- function(alleleReads, locusTable, genotypes) {
-  gt_qc(genotypes, alleleReads, locusTable)$locus
+gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
+  summarizeQC(genotypes, alleleReads, locusTable)
 }
 
-summarizeSamples <- function(genotypes, alleleReads, locusTable = NULL) {
-  gt_qc(genotypes, alleleReads, locusTable)$sample
+summarizeGTscore <- function(alleleReads, locusTable, genotypes, ..., locus_table = locusTable,
+                             allele_reads = alleleReads) {
+  gt_check_unused_args(...length())
+  summarizeQC(genotypes, allele_reads, locus_table)$locus
+}
+
+summarizeSamples <- function(genotypes, alleleReads, locusTable = NULL, ..., locus_table = locusTable,
+                             allele_reads = alleleReads) {
+  gt_check_unused_args(...length())
+  summarizeQC(genotypes, allele_reads, locus_table)$sample
 }
 
 sampleGenoRate <- function(genotypes) {
@@ -547,10 +567,14 @@ gt_export_tokens <- function(selection, i) {
 exportGenepop <- function(polygenResults, locusTable, exportParalogs = FALSE,
                           sampleWhitelist = NULL, locusWhitelist = NULL,
                           sampleBlacklist = NULL, locusBlacklist = NULL,
-                          filename = "polygenResults.genepop") {
-  ploidies <- if (!exportParalogs) 2
-  selection <- gt_export_selection(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
-                                   sampleBlacklist, locusBlacklist, ploidies)
+                          filename = "polygenResults.genepop", ..., polygen_results = polygenResults,
+                          locus_table = locusTable, sample_whitelist = sampleWhitelist,
+                          locus_whitelist = locusWhitelist, sample_blacklist = sampleBlacklist,
+                          locus_blacklist = locusBlacklist, export_paralogs = exportParalogs) {
+  gt_check_unused_args(...length())
+  ploidies <- if (!export_paralogs) 2
+  selection <- gt_export_selection(polygen_results, locus_table, sample_whitelist, locus_whitelist,
+                                   sample_blacklist, locus_blacklist, ploidies)
   if (any(selection$loci$ploidy > 2)) {
     stop("Genepop supports haploid and diploid loci only", call. = FALSE)
   }
@@ -591,17 +615,21 @@ gt_metadata_validate <- function(data) {
 exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
                          sampleWhitelist = NULL, locusWhitelist = NULL,
                          sampleBlacklist = NULL, locusBlacklist = NULL,
-                         filename = "polygenResults_rubias.txt") {
-  selection <- gt_export_selection(polygenResults, locusTable, sampleWhitelist, locusWhitelist,
-                                   sampleBlacklist, locusBlacklist, 2)
+                         filename = "polygenResults_rubias.txt", ..., polygen_results = polygenResults,
+                         locus_table = locusTable, sample_whitelist = sampleWhitelist,
+                         locus_whitelist = locusWhitelist, sample_blacklist = sampleBlacklist,
+                         locus_blacklist = locusBlacklist, sample_metadata = sampleMetaData) {
+  gt_check_unused_args(...length())
+  selection <- gt_export_selection(polygen_results, locus_table, sample_whitelist, locus_whitelist,
+                                   sample_blacklist, locus_blacklist, 2)
   samples <- colnames(selection$calls)
   meta_cols <- GT_RUBIAS_METADATA
-  if (is.null(sampleMetaData)) {
+  if (is.null(sample_metadata)) {
     meta <- data.frame(sample_type = NA_character_, repunit = NA_character_,
                        collection = NA_character_, indiv = samples, stringsAsFactors = FALSE)
   } else {
-    sampleMetaData <- gt_metadata_validate(sampleMetaData)
-    meta <- sampleMetaData[match(samples, sampleMetaData$indiv), meta_cols, drop = FALSE]
+    sample_metadata <- gt_metadata_validate(sample_metadata)
+    meta <- sample_metadata[match(samples, sample_metadata$indiv), meta_cols, drop = FALSE]
     meta$indiv <- samples
   }
 
@@ -630,13 +658,15 @@ exportRubias <- function(polygenResults, locusTable, sampleMetaData = NULL,
 # Duplicate screening
 
 IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon = NULL,
-                               filename = NULL, blockSize = 128L, on_pairs = NULL) {
+                               filename = NULL, blockSize = 128L, on_pairs = NULL, ..., maf = MAF,
+                               min_match = minMatch, min_common = minCommon, block_size = blockSize) {
+  gt_check_unused_args(...length())
   genotypes <- gt_grid(genotypes, "genotypes")
-  for (name in c("MAF", "minMatch", "minCommon")) {
+  for (name in c("maf", "min_match", "min_common")) {
     value <- get(name)
     if (!is.null(value)) gt_validate_probability(value, name)
   }
-  gt_validate_integer(blockSize, "blockSize")
+  gt_validate_integer(block_size, "blockSize")
 
   if (!is.null(on_pairs) && !is.function(on_pairs)) {
     stop("on_pairs must be a function", call. = FALSE)
@@ -648,12 +678,12 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
   index <- match(genotypes, levels)
   codes <- matrix(match(canonical, unique(canonical))[index], nrow(genotypes), ncol(genotypes),
                   dimnames = dimnames(genotypes))
-  if (!is.null(MAF)) {
+  if (!is.null(maf)) {
     keep <- vapply(seq_len(nrow(genotypes)), function(i) {
       called <- index[i + nrow(genotypes) * (seq_len(ncol(genotypes)) - 1L)]
       frequency <- table(unlist(tokens[called[!is.na(called)]], use.names = FALSE))
       minor <- if (length(frequency) > 1) min(frequency) / sum(frequency) else 0
-      length(frequency) > 0 && minor >= MAF
+      length(frequency) > 0 && minor >= maf
     }, logical(1))
     codes <- codes[keep, , drop = FALSE]
   }
@@ -670,15 +700,15 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
   scan_pairs <- function(emit) {
     if (n_samples < 2L) return(invisible(NULL))
     for (i in seq_len(n_samples - 1L)) {
-      for (start in seq.int(i + 1L, n_samples, by = blockSize)) {
-        j <- seq.int(start, min(n_samples, start + blockSize - 1))
+      for (start in seq.int(i + 1L, n_samples, by = block_size)) {
+        j <- seq.int(start, min(n_samples, start + block_size - 1))
         common <- colSums(called[, j, drop = FALSE] & called[, i])
         matched <- colSums(codes[, j, drop = FALSE] == codes[, i], na.rm = TRUE)
         match_rate <- gt_ratio(matched, common)
         common_rate <- gt_ratio(common, n_loci)
         keep <- rep(TRUE, length(j))
-        if (!is.null(minMatch)) keep <- keep & !is.na(match_rate) & match_rate >= minMatch
-        if (!is.null(minCommon)) keep <- keep & !is.na(common_rate) & common_rate >= minCommon
+        if (!is.null(min_match)) keep <- keep & !is.na(match_rate) & match_rate >= min_match
+        if (!is.null(min_common)) keep <- keep & !is.na(common_rate) & common_rate >= min_common
         if (any(keep)) {
           rows <- data.frame(Sample1 = samples[i], Sample2 = samples[j][keep],
                              matchedGenotypes = matched[keep], commonGenotypes = common[keep],
@@ -758,20 +788,20 @@ gt_genotype_plot <- function(first, second, calls, type, title, by_sample) {
   }
 }
 
-gt_genotype_plots <- function(locusTable, alleleReads, genotypes, type, savePlot, saveDir, by_sample) {
+gt_genotype_plots <- function(locus_table, allele_reads, genotypes, type, save_plot, save_dir, by_sample) {
   type <- match.arg(type, c("ratio", "scatter"))
-  savePlot <- match.arg(savePlot, c("N", "Y"))
-  input <- gt_plot_inputs(locusTable, alleleReads, genotypes, by_sample)
+  if (!is.logical(save_plot)) save_plot <- match.arg(save_plot, c("N", "Y")) == "Y"
+  input <- gt_plot_inputs(locus_table, allele_reads, genotypes, by_sample)
   if (!length(input$calls)) return(invisible(NULL))
   ids <- if (by_sample) colnames(input$calls) else rownames(input$calls)
-  if (savePlot == "Y") {
-    files <- file.path(gt_output_dir(saveDir), paste0(gt_safe_names(ids), "_", type, ".jpg"))
+  if (save_plot) {
+    files <- file.path(gt_output_dir(save_dir), paste0(gt_safe_names(ids), "_", type, ".jpg"))
   }
   for (i in seq_along(ids)) {
     select <- function(x) if (by_sample) x[, i] else x[i, ]
     plot <- gt_genotype_plot(select(input$first), select(input$second), select(input$calls),
                              type, ids[i], by_sample)
-    if (savePlot == "Y") {
+    if (save_plot) {
       ggplot2::ggsave(files[i], plot, width = 6, height = 6, dpi = 100)
     } else {
       print(plot)
@@ -780,25 +810,32 @@ gt_genotype_plots <- function(locusTable, alleleReads, genotypes, type, savePlot
   invisible(NULL)
 }
 
-plotGenotypes <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = "N", saveDir = "") {
+plotGenotypes <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = FALSE, saveDir = "", ...,
+                          locus_table = locusTable, allele_reads = alleleReads, save_plot = savePlot,
+                          save_dir = saveDir) {
+  gt_check_unused_args(...length())
   gt_require_ggplot2()
-  gt_genotype_plots(locusTable, alleleReads, genotypes, type, savePlot, saveDir, FALSE)
+  gt_genotype_plots(locus_table, allele_reads, genotypes, type, save_plot, save_dir, FALSE)
 }
 
-plotGenotypes_sample <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = "N", saveDir = "") {
+plotGenotypes_sample <- function(locusTable, alleleReads, genotypes, type = "ratio", savePlot = FALSE, saveDir = "", ...,
+                                 locus_table = locusTable, allele_reads = alleleReads, save_plot = savePlot,
+                                 save_dir = saveDir) {
+  gt_check_unused_args(...length())
   gt_require_ggplot2()
-  gt_genotype_plots(locusTable, alleleReads, genotypes, type, savePlot, saveDir, TRUE)
+  gt_genotype_plots(locus_table, allele_reads, genotypes, type, save_plot, save_dir, TRUE)
 }
 
-summarizeMismatches <- function(mismatchData, saveDir) {
+summarizeMismatches <- function(mismatchData, saveDir, ..., mismatch_data = mismatchData, save_dir = saveDir) {
+  gt_check_unused_args(...length())
   gt_require_ggplot2()
-  gt_required_columns(mismatchData, c("Locus", "RefSeq", "Mismatches"), "mismatchData")
-  out <- gt_output_dir(saveDir)
-  ids <- gt_safe_names(mismatchData$Locus)
-  for (i in seq_len(nrow(mismatchData))) {
-    locus <- mismatchData$Locus[i]
-    bases <- strsplit(mismatchData$RefSeq[i], "", fixed = TRUE)[[1]]
-    counts <- gt_parse_counts(mismatchData$Mismatches[i], locus, "mismatch summary", length(bases))[[1]]
+  gt_required_columns(mismatch_data, c("Locus", "RefSeq", "Mismatches"), "mismatchData")
+  out <- gt_output_dir(save_dir)
+  ids <- gt_safe_names(mismatch_data$Locus)
+  for (i in seq_len(nrow(mismatch_data))) {
+    locus <- mismatch_data$Locus[i]
+    bases <- strsplit(mismatch_data$RefSeq[i], "", fixed = TRUE)[[1]]
+    counts <- gt_parse_counts(mismatch_data$Mismatches[i], locus, "mismatch summary", length(bases))[[1]]
     data <- data.frame(position = seq_along(bases), mismatches = counts, base = bases)
     plot <- ggplot2::ggplot(data, ggplot2::aes(position, mismatches)) + ggplot2::geom_point() + ggplot2::geom_line() +
       ggplot2::geom_text(ggplot2::aes(y = -max(counts)/30, label = base), family = "mono") +
@@ -825,42 +862,46 @@ gt_probe_template <- function(probe) {
 
 alignMatchedSeqs <- function(referenceSeqs = NULL, primerProbes, matchedReads, minReads = 1,
                              maxAlignedSeqs = 100, type = "primerProbe", saveDir = "",
-                             xlsx = TRUE, formatter = "formatMSAalignments.pl") {
+                             xlsx = TRUE, formatter = "formatMSAalignments.pl", ...,
+                             reference_seqs = referenceSeqs, primer_probes = primerProbes,
+                             matched_reads = matchedReads, min_reads = minReads,
+                             max_aligned_seqs = maxAlignedSeqs, save_dir = saveDir) {
+  gt_check_unused_args(...length())
   type <- match.arg(type, c("primerProbe", "primer"))
   probe_cols <- c("Locus", "Probe1", "Probe2", if (type == "primerProbe") "SNPpos")
-  gt_required_columns(primerProbes, probe_cols, "primerProbes")
-  gt_required_columns(matchedReads, c("Locus", "Sequence", "Count"), "matchedReads")
-  if (!is.null(referenceSeqs)) {
-    gt_required_columns(referenceSeqs, c("Locus", "refSeq"), "referenceSeqs")
-    gt_check_ids(referenceSeqs$Locus, nrow(referenceSeqs), "reference IDs")
+  gt_required_columns(primer_probes, probe_cols, "primerProbes")
+  gt_required_columns(matched_reads, c("Locus", "Sequence", "Count"), "matchedReads")
+  if (!is.null(reference_seqs)) {
+    gt_required_columns(reference_seqs, c("Locus", "refSeq"), "referenceSeqs")
+    gt_check_ids(reference_seqs$Locus, nrow(reference_seqs), "reference IDs")
   }
-  if (!is.numeric(minReads) || length(minReads) != 1L || !is.finite(minReads) || minReads < 1) {
+  if (!is.numeric(min_reads) || length(min_reads) != 1L || !is.finite(min_reads) || min_reads < 1) {
     stop("minReads must be positive", call. = FALSE)
   }
-  gt_validate_integer(maxAlignedSeqs, "maxAlignedSeqs")
-  if (!is.numeric(matchedReads$Count) || any(!is.finite(matchedReads$Count) | matchedReads$Count < 0)) {
+  gt_validate_integer(max_aligned_seqs, "maxAlignedSeqs")
+  if (!is.numeric(matched_reads$Count) || any(!is.finite(matched_reads$Count) | matched_reads$Count < 0)) {
     stop("matchedReads must have nonnegative numeric counts", call. = FALSE)
   }
   if (!requireNamespace("msa", quietly = TRUE) || !requireNamespace("Biostrings", quietly = TRUE)) {
     stop("Multiple sequence alignment requires the Bioconductor packages msa and Biostrings", call. = FALSE)
   }
   if (xlsx && !file.exists(formatter)) stop("Cannot find workbook formatter ", formatter, call. = FALSE)
-  out <- gt_output_dir(saveDir)
-  ids <- if (type == "primerProbe") paste(primerProbes$Locus, primerProbes$SNPpos, sep = "_") else primerProbes$Locus
+  out <- gt_output_dir(save_dir)
+  ids <- if (type == "primerProbe") paste(primer_probes$Locus, primer_probes$SNPpos, sep = "_") else primer_probes$Locus
   unique_ids <- unique(ids)
   safe <- gt_safe_names(unique_ids)
   for (i in seq_along(unique_ids)) {
     id <- unique_ids[i]
     rows <- which(ids == id)
-    reads <- matchedReads[which(matchedReads$Locus == id), , drop = FALSE]
+    reads <- matched_reads[which(matched_reads$Locus == id), , drop = FALSE]
     if (!nrow(reads)) next
     reads$Sequence <- toupper(reads$Sequence)
     reads <- aggregate(Count ~ Sequence, data = reads, FUN = sum)
-    reads <- reads[reads$Count >= minReads, , drop = FALSE]
-    reads <- head(reads[order(-reads$Count, reads$Sequence), , drop = FALSE], maxAlignedSeqs)
+    reads <- reads[reads$Count >= min_reads, , drop = FALSE]
+    reads <- head(reads[order(-reads$Count, reads$Sequence), , drop = FALSE], max_aligned_seqs)
     if (!nrow(reads)) next
-    ref <- toupper(referenceSeqs$refSeq[which(referenceSeqs$Locus == primerProbes$Locus[rows[1]])])
-    probes <- as.vector(rbind(primerProbes$Probe1[rows], primerProbes$Probe2[rows]))
+    ref <- toupper(reference_seqs$refSeq[which(reference_seqs$Locus == primer_probes$Locus[rows[1]])])
+    probes <- as.vector(rbind(primer_probes$Probe1[rows], primer_probes$Probe2[rows]))
     probe_ids <- as.vector(rbind(paste0("probe1_", seq_along(rows)), paste0("probe2_", seq_along(rows))))
     sequences <- Biostrings::DNAStringSet(c(ref, reads$Sequence, vapply(probes, gt_probe_template, character(1))))
     names(sequences) <- c(rep("Reference", length(ref)), paste0("read", seq_len(nrow(reads)), "_", reads$Count), probe_ids)
@@ -882,31 +923,34 @@ alignMatchedSeqs <- function(referenceSeqs = NULL, primerProbes, matchedReads, m
 # Sex genotyping
 
 genotypeSex <- function(locusReads, sexLocus, controlLocus, p_thresh = 0.05,
-                        epsilon = 0.01, plotGenotypes = "N", saveDir = NULL) {
-  gt_check_ids(c(sexLocus, controlLocus), 2L, "sex and control locus IDs")
-  if (inherits(locusReads, "gt_allele_counts")) {
-    ids <- locusReads$locus_ids
+                        epsilon = 0.01, plotGenotypes = FALSE, saveDir = NULL, ..., locus_reads = locusReads,
+                        sex_locus = sexLocus, control_locus = controlLocus, plot_genotypes = plotGenotypes,
+                        save_dir = saveDir) {
+  gt_check_unused_args(...length())
+  gt_check_ids(c(sex_locus, control_locus), 2L, "sex and control locus IDs")
+  if (inherits(locus_reads, "gt_allele_counts")) {
+    ids <- locus_reads$locus_ids
   } else {
-    locusReads <- gt_grid(locusReads, "locusReads")
-    ids <- rownames(locusReads)
+    locus_reads <- gt_grid(locus_reads, "locusReads")
+    ids <- rownames(locus_reads)
   }
-  targets <- c(sexLocus, controlLocus)
+  targets <- c(sex_locus, control_locus)
   missing <- setdiff(targets, ids)
   if (length(missing)) stop("Missing target locus: ", paste(missing, collapse = ", "), call. = FALSE)
 
-  if (!inherits(locusReads, "gt_allele_counts")) {
-    locusReads <- gt_prepare_counts(data.frame(Locus_ID = targets),
-                                   locusReads[targets, , drop = FALSE], "locusReads")
+  if (!inherits(locus_reads, "gt_allele_counts")) {
+    locus_reads <- gt_prepare_counts(data.frame(Locus_ID = targets),
+                                   locus_reads[targets, , drop = FALSE], "locusReads")
   }
-  samples <- locusReads$samples
-  depth <- lapply(match(targets, locusReads$locus_ids), function(i) colSums(locusReads$values[[i]]))
-  locus <- data.frame(Locus_ID = paste(sexLocus, controlLocus, sep = "_"), ploidy = 2, alleles = "X,Y")
+  samples <- locus_reads$samples
+  depth <- lapply(match(targets, locus_reads$locus_ids), function(i) colSums(locus_reads$values[[i]]))
+  locus <- data.frame(Locus_ID = paste(sex_locus, control_locus, sep = "_"), ploidy = 2, alleles = "X,Y")
   sex_counts <- gt_allele_counts(locus, samples, list(rbind(depth[[1]], depth[[2]])))
   calls <- polyGen(locus, sex_counts, p_thresh, epsilon)
   result <- data.frame(samples = samples, alleleReads_1 = depth[[1]], alleleReads_2 = depth[[2]],
                        genotypes = unname(calls[1, ]), row.names = samples, stringsAsFactors = FALSE)
-  if (plotGenotypes == "Y") {
-    plotGenotypes(locus, sex_counts, calls, type = "scatter", savePlot = "Y", saveDir = saveDir)
+  if (isTRUE(plot_genotypes) || identical(plot_genotypes, "Y")) {
+    plotGenotypes(locus, sex_counts, calls, type = "scatter", save_plot = TRUE, save_dir = save_dir)
   }
   result
 }

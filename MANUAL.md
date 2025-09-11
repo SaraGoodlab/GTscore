@@ -189,8 +189,9 @@ read_tsv <- function(path, row_names = NULL) {
 loci <- read_tsv("example/LocusTable_singleSNPs.txt")
 reads <- prepareAlleleCounts(loci, read_tsv("example/AlleleReads_singleSNPs.txt", 1L))
 calls <- polyGen(loci, reads, p_thresh = 0.05, epsilon = 0.01)
-locus_qc <- summarizeGTscore(reads, loci, calls)
-sample_qc <- summarizeSamples(calls, reads, loci)
+qc <- summarizeQC(calls, reads, loci)
+locus_qc <- qc$locus
+sample_qc <- qc$sample
 ```
 
 For per-call output, pass `diagnostics_file = "calls.tsv"` to `polyGen()`. Use `plotGenotypes()` for locus plots and `plotGenotypes_sample()` for sample plots. Both accept `type = "scatter"` or `type = "ratio"` on eligible loci. The R functions `exportGenepop()`, `exportRubias()`, and `IDduplicateSamples()` support manual export and duplicate screening.

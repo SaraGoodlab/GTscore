@@ -12,6 +12,8 @@ stopifnot(qc$allFreqs[1] == "0.25,0.75,0", qc$majAF[1] == 0.75,
           qc$BalanceEligible[1] == 1, qc$conScore[1] == 0,
           qc$BalanceEligible[3] == 0, is.na(qc$conScore[3]))
 samples <- summarizeSamples(calls, reads, loci)
+both <- summarizeQC(genotypes = calls, allele_reads = reads, locus_table = loci)
+stopifnot(identical(both$locus, qc), identical(both$sample, samples))
 stopifnot(samples$Heterozygosity[1] == 2/3, samples$HeterozygosityCalled[1] == 2/3,
           identical(samples$BalanceEligible, c(1, 0)), is.na(samples$conScore[2]))
 stopifnot(summarizeSamples(calls, reads)$BalanceEligible[1] == 0)
@@ -21,7 +23,7 @@ stopifnot(nrow(one) == 1, one$GenotypeRate == 1)
 path <- tempfile()
 exportGenepop(calls[3:1, ], loci, sampleWhitelist = "S2", locusWhitelist = "L.X1_target", filename = path)
 stopifnot(identical(readLines(path), c("Title Line:", "L.X1_target", "Pop", "S2,\t0202")))
-exportGenepop(calls, loci, locusWhitelist = "L2", filename = path)
+exportGenepop(polygen_results = calls, locus_table = loci, locus_whitelist = "L2", filename = path)
 stopifnot(identical(tail(readLines(path), 2), c("S1,\t0202", "S2,\t0000")))
 expect_error(exportGenepop(calls, loci, exportParalogs = TRUE, filename = path), "haploid and diploid")
 stopifnot(identical(tail(readLines(path), 2), c("S1,\t0202", "S2,\t0000")))

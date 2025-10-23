@@ -425,11 +425,15 @@ gt_called <- function(genotypes) {
   !is.na(genotypes) & genotypes != "0" & genotypes != "00"
 }
 
+gt_genotype_tokens <- function(values) {
+  strsplit(values, ",", fixed = TRUE)
+}
+
 gt_call_tokens <- function(values, locus, samples, alleles = NULL, ploidy = NULL) {
   called <- gt_called(values)
   if (!is.null(alleles) && "00" %in% alleles) called <- called | (!is.na(values) & values == "00")
   values[!called] <- ""
-  tokens <- strsplit(values, ",", fixed = TRUE)
+  tokens <- gt_genotype_tokens(values)
   invalid <- called & !grepl(GT_ALLELE_LIST, values)
   if (!is.null(ploidy)) invalid <- invalid | (called & lengths(tokens) != ploidy)
   if (!is.null(alleles)) {
@@ -662,9 +666,9 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
                                min_match = minMatch, min_common = minCommon, block_size = blockSize) {
   gt_check_unused_args(...length())
   genotypes <- gt_grid(genotypes, "genotypes")
-  for (name in c("maf", "min_match", "min_common")) {
-    value <- get(name)
-    if (!is.null(value)) gt_validate_probability(value, name)
+  thresholds <- list(maf = maf, min_match = min_match, min_common = min_common)
+  for (name in names(thresholds)) {
+    if (!is.null(thresholds[[name]])) gt_validate_probability(thresholds[[name]], name)
   }
   gt_validate_integer(block_size, "blockSize")
 
@@ -673,14 +677,15 @@ IDduplicateSamples <- function(genotypes, MAF = NULL, minMatch = NULL, minCommon
   }
 
   levels <- unique(genotypes[gt_called(genotypes)])
-  tokens <- strsplit(levels, "[,/]")
+  # Accept slash-separated calls from older duplicate-screen scripts.
+  tokens <- gt_genotype_tokens(chartr("/", ",", levels))
   canonical <- vapply(tokens, function(alleles) paste(sort(alleles), collapse = ","), character(1))
-  index <- match(genotypes, levels)
+  index <- matrix(match(genotypes, levels), nrow(genotypes), ncol(genotypes))
   codes <- matrix(match(canonical, unique(canonical))[index], nrow(genotypes), ncol(genotypes),
                   dimnames = dimnames(genotypes))
   if (!is.null(maf)) {
     keep <- vapply(seq_len(nrow(genotypes)), function(i) {
-      called <- index[i + nrow(genotypes) * (seq_len(ncol(genotypes)) - 1L)]
+      called <- index[i, ]
       frequency <- table(unlist(tokens[called[!is.na(called)]], use.names = FALSE))
       minor <- if (length(frequency) > 1) min(frequency) / sum(frequency) else 0
       length(frequency) > 0 && minor >= maf
@@ -764,7 +769,7 @@ gt_plot_inputs <- function(locusTable, alleleReads, genotypes, diploid_only) {
 gt_genotype_plot <- function(first, second, calls, type, title, by_sample) {
   calls[!gt_called(calls)] <- "no-call"
   d <- data.frame(first, second, ratio = gt_ratio(first, first + second), calls)
-  d$state <- vapply(strsplit(d$calls, ",", fixed = TRUE), function(tokens) {
+  d$state <- vapply(gt_genotype_tokens(d$calls), function(tokens) {
     if (identical(tokens, "no-call")) "no-call"
     else if (length(unique(tokens)) > 1L) "heterozygous" else "homozygous"
   }, character(1))

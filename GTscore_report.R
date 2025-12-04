@@ -180,10 +180,11 @@ gt_report_plot_data <- function(handle, kind, loci, reads, calls, biallelic) {
                '<ul class="legend"><li class="no-call">No call</li><li class="single">Single-allele call</li>',
                '<li class="mixed">Mixed-allele call</li></ul></section>',
                '<script type="text/plain" data-plot-counts>'), handle)
-  prepared <- gt_prepare_counts(loci, reads, "alleleReads")
-  view <- gt_count_view(loci, prepared, "alleleReads", colnames(calls))
+  # Rows contain the 1-based locus index, a diploid flag and a semicolon-separated point list.
+  # Each point has two comma-separated counts and a state (0 no call, 1 single allele, 2 mixed).
+  # Prepared counts and points follow colnames(calls), so the 1-based sample index selects a point.
   for (i in which(biallelic)) {
-    counts <- view$get_locus(i)
+    counts <- reads$values[[i]]
     alleles <- gt_locus_alleles(loci)[[i]]
     pure <- vapply(alleles, function(allele) paste(rep(allele, loci$ploidy[i]), collapse = ","), character(1))
     state <- ifelse(gt_called(calls[i, ]), ifelse(calls[i, ] %in% pure, 1L, 2L), 0L)
@@ -193,8 +194,13 @@ gt_report_plot_data <- function(handle, kind, loci, reads, calls, biallelic) {
   writeLines('</script>', handle)
 }
 
-gt_report_mode <- function(handle, kind, loci, calls, reads, qc, duplicate_result, diagnostics, corrected) {
-  loci <- gt_loci(loci)
+gt_report_mode <- function(handle, result) {
+  kind <- result$kind
+  loci <- result$loci
+  calls <- result$calls
+  qc <- result$summaries
+  diagnostics <- result$diagnostics
+  duplicate_result <- result$duplicate_result
   label <- gt_report_modes[[kind]]
   writeLines(c(paste0('<section class="mode" id="', kind, '" data-mode>'),
                paste0('<h2>', label, '</h2>'),
@@ -204,7 +210,7 @@ gt_report_mode <- function(handle, kind, loci, calls, reads, qc, duplicate_resul
                gt_report_card("Overall call rate", gt_report_pct(gt_ratio(sum(qc$sample$Called), length(calls)))),
                gt_report_card("Balance tests", gt_report_number(sum(qc$sample$BalanceEligible))),
                '</dl>',
-               paste0('<p>', if (corrected) 'Read depths use corrected allele counts.' else 'Read depths use input allele counts.',
+               paste0('<p>', if (result$corrected) 'Read depths use corrected allele counts.' else 'Read depths use input allele counts.',
                       ' Imbalance is the fraction of tested diploid heterozygotes that depart from 1:1 allele balance.</p>'),
                '<div class="downloads">',
                paste0('<a href="sampleSummary_', kind, '.tsv">Sample summary TSV</a>'),
@@ -234,7 +240,7 @@ gt_report_mode <- function(handle, kind, loci, calls, reads, qc, duplicate_resul
   gt_report_filter_table(handle, "Loci", locus_data, locus,
                          gt_report_plot_actions(locus_index, biallelic[locus_index] & ncol(calls) > 0,
                                                 "locus", kind))
-  gt_report_plot_data(handle, kind, loci, reads, calls, biallelic)
+  gt_report_plot_data(handle, kind, loci, result$reads, calls, biallelic)
 
   writeLines('<section><h3>Duplicate candidates</h3>', handle)
   if (is.null(duplicate_result)) {

@@ -259,8 +259,7 @@ gt_pipeline_modes <- function(options, run, validated, script_dir, core) {
     result <- gt_pipeline_mode(kind, options, stage, validated$raw, validated$meta, core)
     if (!is.null(report)) {
       if (kind == modes[1L]) core$gt_report_read_assignment(report, read_summary, colnames(result$calls))
-      core$gt_report_mode(report, kind, result$loci, result$calls, result$reads, result$summaries,
-                          result$duplicate_result, result$diagnostics, result$corrected)
+      core$gt_report_mode(report, result)
     }
   }
   if (!is.null(report)) core$gt_report_finish(report, file.path(script_dir, "lib/qc-report.js"))

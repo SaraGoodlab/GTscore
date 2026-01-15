@@ -407,7 +407,7 @@ ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=GenotypeRate),binwi
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/histogram%20of%20genotype%20rate-1.png)<!-- -->
+![](docs/readme-figures/histogram%20of%20genotype%20rate-1.png)<!-- -->
 
 plot histogram of heterozygosity
 
@@ -417,7 +417,7 @@ ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=Heterozygosity),bin
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/histogram%20of%20heterozygosity-1.png)<!-- -->
+![](docs/readme-figures/histogram%20of%20heterozygosity-1.png)<!-- -->
 
 plot genotype rate vs primer probe reads
 
@@ -429,7 +429,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=Primer.Probe.Reads,y=Ge
   geom_hline(yintercept=0.9,lty="dashed")
 ```
 
-![](tools/genotype%20rate%20vs%20primer%20probe%20reads-1.png)<!-- -->
+![](docs/readme-figures/genotype%20rate%20vs%20primer%20probe%20reads-1.png)<!-- -->
 
 samples with unusually high heterozygosity may be contaminated or have
 elevated ploidy. In this case, the three “contaminated” samples that
@@ -445,7 +445,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=Primer.Probe.Reads,y=He
   geom_hline(yintercept=0.3, lty="dashed")
 ```
 
-![](tools/heterozygosity%20vs%20primer%20probe%20reads-1.png)<!-- -->
+![](docs/readme-figures/heterozygosity%20vs%20primer%20probe%20reads-1.png)<!-- -->
 
 samples with unusually high heterozygosity relative to others are
 candidates for contamination. The three contaminated samples again are
@@ -459,7 +459,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=GenotypeRate,y=Heterozy
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/heterozygosity%20vs%20genotype%20rate-1.png)<!-- -->
+![](docs/readme-figures/heterozygosity%20vs%20genotype%20rate-1.png)<!-- -->
 
 A contamination score is included in the sample summary. The
 contamination score is the proportion of heterozygous genotypes whose
@@ -476,7 +476,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=conScore,y=Heterozygosi
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/heterozygosity%20vs%20contamination%20score-1.png)<!-- -->
+![](docs/readme-figures/heterozygosity%20vs%20contamination%20score-1.png)<!-- -->
 
 ## Locus Summaries
 
@@ -519,7 +519,7 @@ ggplot()+geom_histogram(data=singleSNP_summary,aes(x=GenotypeRate),binwidth=0.03
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/locus%20genotype%20rate-1.png)<!-- -->
+![](docs/readme-figures/locus%20genotype%20rate-1.png)<!-- -->
 
 plot average read depth for single SNP data
 
@@ -529,7 +529,7 @@ ggplot()+geom_histogram(data=singleSNP_summary,aes(x=AvgReadDepth),binwidth=20)+
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/locus%20read%20depth-1.png)<!-- -->
+![](docs/readme-figures/locus%20read%20depth-1.png)<!-- -->
 
 plot genotype rate relative to average depth
 
@@ -539,7 +539,7 @@ ggplot()+geom_point(data=singleSNP_summary,aes(x=AvgReadDepth,y=GenotypeRate))+y
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/locus%20genotype%20rate%20vs%20read%20depth-1.png)<!-- -->
+![](docs/readme-figures/locus%20genotype%20rate%20vs%20read%20depth-1.png)<!-- -->
 
 plot distribution of minor allele frequency
 
@@ -549,7 +549,7 @@ ggplot()+geom_histogram(data=singleSNP_summary,aes(x=minAF),binwidth=0.01)+
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/histogram%20of%20MAF-1.png)<!-- -->
+![](docs/readme-figures/histogram%20of%20MAF-1.png)<!-- -->
 
 plot distribution of major allele frequency
 
@@ -559,7 +559,7 @@ ggplot()+geom_histogram(data=singleSNP_summary,aes(x=majAF),binwidth=0.01)+
   theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
 ```
 
-![](tools/histogram%20of%20MajAF-1.png)<!-- -->
+![](docs/readme-figures/histogram%20of%20MajAF-1.png)<!-- -->
 
 ## Quality Control
 
@@ -614,7 +614,7 @@ ggplot()+geom_point(data=polyGenResults_dupTest,aes(x=proportionCommon,y=proport
   geom_segment(aes(x=commonThresh,xend=commonThresh,y=matchThresh,yend=1),lty="dashed")
 ```
 
-![](tools/plot%20IDduplicateSamples%20results-1.png)<!-- -->
+![](docs/readme-figures/plot%20IDduplicateSamples%20results-1.png)<!-- -->
 
 Identify duplicate sample pairs with thresholds set previously
 
@@ -660,7 +660,7 @@ ggplot()+geom_point(data=GTscore_individualSummary,aes(x=GenotypeRate,y=Heterozy
   geom_hline(yintercept=0.30, lty="dashed")
 ```
 
-![](tools/identify%20contaminated%20samples%20(heterozygosity)-1.png)<!-- -->
+![](docs/readme-figures/identify%20contaminated%20samples%20(heterozygosity)-1.png)<!-- -->
 
 Set heterozygosity treshold to identify likely contaminated sample
 
@@ -682,7 +682,7 @@ known to be contaminated.
 ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=conScore),binwidth=0.02)+geom_vline(xintercept=0.3,lty="dashed")
 ```
 
-![](tools/sample-contamination-score-1.png)<!-- -->
+![](docs/readme-figures/sample-contamination-score-1.png)<!-- -->
 
 Set contamination score treshold to identify contaminated samples
 
@@ -750,7 +750,7 @@ performance..
 singleSNP_summary %>% ggplot(data=.) + geom_histogram(aes(x=conScore),binwidth=0.01)+geom_vline(xintercept=0.3)
 ```
 
-![](tools/locus-contamination-score-1.png)<!-- -->
+![](docs/readme-figures/locus-contamination-score-1.png)<!-- -->
 
 Plot contamination score vs minor allele frequency. Loci with both a
 high contamination score and high minor allele frequency are likely to
@@ -760,7 +760,7 @@ be problematic.
 singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
 ```
 
-![](tools/locus-contamination-maf-1.png)<!-- -->
+![](docs/readme-figures/locus-contamination-maf-1.png)<!-- -->
 
 <!-- Get list of loci with high contamination score -->
 <!-- ```{r} -->

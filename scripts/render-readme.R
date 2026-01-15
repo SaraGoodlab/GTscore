@@ -29,11 +29,12 @@ render_readme <- function(repository, output) {
   rmarkdown::render(file.path(stage, "README.Rmd"),
                     output_format = rmarkdown::github_document(html_preview = FALSE),
                     envir = new.env(), quiet = TRUE)
-  plots <- list.files(file.path(stage, "tools"), pattern = "\\.png$")
+  figure_dir <- file.path("docs", "readme-figures")
+  plots <- list.files(file.path(stage, figure_dir), pattern = "\\.png$")
   if (!length(plots)) stop("The README build produced no summary figures", call. = FALSE)
 
   if (!dir.create(output, recursive = TRUE)) stop("Could not create ", output, call. = FALSE)
-  copy_files(c("README.md", file.path("tools", plots)), stage, output)
+  copy_files(c("README.md", file.path(figure_dir, plots)), stage, output)
   examples <- file.path("example", list.files(file.path(repository, "example")))
   copy_files(c(figures, guides, examples), repository, output)
   message("Built ", file.path(output, "README.md"))

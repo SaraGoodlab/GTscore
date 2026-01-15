@@ -49,7 +49,7 @@ Rscript --vanilla -e 'if (!requireNamespace("renv", quietly=TRUE)) install.packa
 Rscript --vanilla scripts/render-readme.R docs-build
 ```
 
-The renderer stages the inputs in a temporary directory and publishes a new `docs-build` directory containing the README, its figures and the linked guides. It reads the bundled SNP locus and count tables, the sample read summary and six archived scatterplots. It recomputes genotype calls, QC, duplicate comparisons, summary figures and export examples. Example output tables stay in the temporary workspace. To refresh the checked-in README, copy back the generated `README.md` and its `tools/` figures. GitHub Actions builds the README in a fresh checkout and uploads the rendered documentation.
+The renderer stages the inputs in a temporary directory and publishes a new `docs-build` directory containing the README, its figures and the linked guides. It reads the bundled SNP locus and count tables, the sample read summary and six archived scatterplots. It recomputes genotype calls, QC, duplicate comparisons, summary figures and export examples. Example output tables stay in the temporary workspace. To refresh the checked-in README, copy back the generated `README.md` and its `docs/readme-figures/` figures. GitHub Actions builds the README in a fresh checkout and uploads the rendered documentation.
 
 ## Tests
 

@@ -7,5 +7,6 @@ for test in "${r_tests[@]}"; do
     Rscript --vanilla "$test"
 done
 prove -Ilib t/
+python3 tests/check_cli_docs.py
 python3 tests/test_reads.py
 echo "Passed ${#r_tests[@]} R test scripts and the Perl and Python suites."

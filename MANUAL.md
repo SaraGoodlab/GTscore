@@ -14,6 +14,8 @@ This manual covers the SaraGoodlab fork’s command-line workflow and R function
 
 ## Get started
 
+Run each command with `--help` for its current CLI options. This guide includes workflows and explains how the options affect outputs.
+
 Run commands from the repository root. Install R and a Perl installation with `IO::Uncompress::Gunzip`. Install `ggplot2` if you use `--plots` or call the R plotting functions. A Perl build with `fork` support is required for parallel counting. The dependency guide explains how to restore the pinned R environment and install the optional alignment tools. [Dependency guide](DEPENDENCIES.md)
 
 The `example/` directory contains Chinook salmon count tables, read summaries, and the panel and sample manifest. Run this example to try the genotype caller and QC report with the bundled data.
@@ -124,7 +126,7 @@ Rscript GTscore_pipeline.R \
 - `--workers` sets the maximum number of samples counted concurrently. The default is one.
 - `--batch-size` sets the maximum number of distinct sequences buffered per worker. The default is 25,000. Smaller batches may repeat classification for sequences that recur across batches.
 - `--sequence-budget` limits buffered distinct sequences across workers. GTscore can reduce the worker count or shrink the batch to meet this limit. The default `0` disables the combined limit. Actual RAM use also depends on read lengths, the panel, and other per-worker data.
-- `--checkpoint-dir` saves a result after each completed sample. Use a directory outside `--out-dir`. GTscore fingerprints the FASTQ contents and checks the sample ID, panel, resolved input format, effective counting settings, and counter implementation. Checkpoint reuse still reads the FASTQ files to verify their contents.
+- `--checkpoint-dir` saves a result after each completed sample. Use a directory outside `--out-dir`. GTscore fingerprints the FASTQ contents and checks the sample ID, panel, resolved input format, settings that affect output, and counter implementation. Checkpoint reuse still reads the FASTQ files to verify their contents.
 - `--retries` is the number of additional attempts for a sample reporting a counting error. It defaults to zero.
 
 After a failure or interruption, rerun with the same checkpoint directory and a new or absent results directory. GTscore prints the number of checkpoints reused. The merged count tables and read summaries follow the current manifest order. The checkpoint directory can hold older versions as well as the current entries when inputs or settings change.
@@ -210,9 +212,12 @@ perl AmpliconReadCounter.pl -p panel.tsv --files samples.tsv --inDir reads \
 
 `--printMatched` writes `<sample>_matchedReads.txt`. `--printDiscarded` writes `<sample>_unmatchedReads.txt` for primer-only and off-target sequences, and `<sample>_ambiguousReads.txt` for ambiguous sequences. Listing rows contain a unique sequence and its summed count for that sample. For parallel or resumable counting, the Perl flags are `--workers`, `--batchSize`, `--sequenceBudget`, `--checkpointDir`, and `--retries`. The FASTQ tools default to `auto`. Use `--input-format` (alias `--i`) to force `fq` or `fastqgz`. The counter and matcher accept `--panel` (alias `-p`), `--samples` (alias `--files`), and `--in-dir` (alias `--inDir`). The Perl tools that accept `--outDir` also accept `--out-dir`.
 
+Use `--prefix` to label outputs, `--useFullPrimer` to match the entire primer, and `--alleleOrder original` to keep SNP alleles in panel order. The counter's `--inputDigests` option writes a NUL-delimited FASTQ checksum sidecar. Its first field is the sample count, followed by one sample ID, absolute FASTQ path, and SHA-256 digest per manifest entry.
+
+
 ### Locus diagnostics and mismatch plots
 
-Use `matchReads.pl` to produce a TSV of sequences by sample and locus. Select `primerProbe` for SNP-level matches or `primer` for reads that start with a listed primer. The `primer` mode can report a sequence against several loci if they share a primer prefix. Use equivalent primer options in counting and diagnostics when comparing their results.
+Use `matchReads.pl` to produce a TSV of sequences by sample and locus. Select `primerProbe` for SNP-level matches or `primer` for reads that start with a listed primer. The `primer` mode can report a sequence against several loci if they share a primer prefix. Use equivalent primer options in counting and diagnostics when comparing their results. The matcher accepts `--useFullPrimer`, `--batchSize`, and `--prefix`.
 
 ```bash
 mkdir locus-diagnostics
@@ -224,7 +229,7 @@ perl seqMismatchPositions.pl --amplicons reference.fasta \
   --matchType primerProbe --outDir locus-diagnostics
 ```
 
-The mismatch tool also accepts a `Locus` and `RefSeq` TSV. Give each reference the amplicon ID used in the panel, such as `L1` for SNP `L1_1`. The tool compares read and reference positions from the start of each sequence and sums mismatches weighted by read count. Use same-orientation references for this position-by-position comparison. Run `summarizeMismatches()` in R to plot the resulting `mismatchPositions_primerProbe.txt` table.
+The mismatch tool also accepts a `Locus` and `RefSeq` TSV. Set `--prefix` to label the mismatch output. Give each reference the amplicon ID used in the panel, such as `L1` for SNP `L1_1`. The tool compares read and reference positions from the start of each sequence and sums mismatches weighted by read count. Use same-orientation references for this position-by-position comparison. Run `summarizeMismatches()` in R to plot the resulting `mismatchPositions_primerProbe.txt` table.
 
 For a multiple-sequence alignment, load the panel and matched reads in R. This example filters to one SNP before alignment. The function writes FASTA and aligned TSV files and can also produce formatted workbooks with `xlsx = TRUE`. Use `type = "primer"` and the amplicon ID when using the primer-only listing. [Optional alignment dependencies](DEPENDENCIES.md#optional-diagnostics)
 
@@ -244,7 +249,7 @@ alignMatchedSeqs(primerProbes = subset(panel, Locus == "L1" & SNPpos == 1),
 | FASTQ parsing or decompression stops | Use the indicated file and record number to locate the problem. Confirm the gzip format and check for incomplete records or inconsistent sequence and quality lengths. |
 | Unexpectedly many off-target reads | Check whether reads start at the expected primer and in the orientation listed in the panel. Check for sequence before the primer and determine whether full-primer matching is enabled. |
 | Many primer-only or ambiguous reads | Compare the per-sample read listings with the locus definitions. For ambiguous reads, check for shared primer prefixes and support for both allele probes or for multiple loci. |
-| A checkpoint is skipped | Verify that the FASTQ content, sample ID, panel, input format, effective counting settings, and counter implementation match the earlier run. The counter prints how many checkpoints were reused. |
+| A checkpoint is skipped | Verify that the FASTQ content, sample ID, panel, input format, settings that affect output, and counter implementation match the earlier run. The counter prints how many checkpoints were reused. |
 | A checkpoint reports damaged counts | Remove the individual checkpoint directory named in the error and rerun with the same checkpoint root to recount that sample. |
 | High memory use or slow counting | Lower `--batch-size` or `--sequence-budget` to reduce buffering. Review I/O throughput before increasing `--workers`, especially for compressed data or a shared filesystem. |
 | The pipeline reports that the output directory exists | Choose a new `--out-dir`. Keep the checkpoint directory separate so you can reuse it across runs. |

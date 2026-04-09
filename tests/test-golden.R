@@ -1,8 +1,11 @@
 source("GTscore_pipeline.R")
 
 check_golden_outputs <- function() {
+  collation <- Sys.getlocale("LC_COLLATE")
+  on.exit(Sys.setlocale("LC_COLLATE", collation))
+  Sys.setlocale("LC_COLLATE", "C")
   out <- tempfile("gtscore-golden-")
-  on.exit(unlink(out, recursive = TRUE))
+  on.exit(unlink(out, recursive = TRUE), add = TRUE)
   gt_pipeline(c("--locus-table", "example/LocusTable_singleSNPs.txt",
                 "--allele-reads", "example/AlleleReads_singleSNPs.txt",
                 "--out-dir", out, "--genepop", "--rubias"), getwd())

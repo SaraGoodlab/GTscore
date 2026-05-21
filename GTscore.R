@@ -43,7 +43,8 @@ gt_validate_integer <- function(value, label, min = 1L) {
 gt_loci <- function(locusTable) {
   required <- c("Locus_ID", "ploidy", "alleles")
   cached <- attr(locusTable, "gt_loci_cache", exact = TRUE)
-  if (inherits(locusTable, "gt_loci") && identical(names(locusTable), cached$columns) &&
+  if (inherits(locusTable, "gt_loci") && is.list(cached) &&
+      identical(names(locusTable), cached$columns) &&
       identical(locusTable$Locus_ID, cached$ids) && identical(locusTable$ploidy, cached$ploidy) &&
       identical(locusTable$alleles, cached$alleles)) return(locusTable)
   gt_required_columns(locusTable, required, "locusTable")

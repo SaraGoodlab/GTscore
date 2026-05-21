@@ -54,6 +54,8 @@ stopifnot(identical(campbellStyle(loci[biallelic, ], prepared_biallelic), campbe
 relabelled <- gt_loci(loci)
 relabelled$alleles[1] <- "AAC,AA,T"
 expect_error(polyGen(relabelled, prepared), "Prepared allele order differs at locus L.X1_target", fixed = TRUE)
+empty_cache <- structure(data.frame(), class = c("gt_loci", "data.frame"))
+expect_error(gt_loci(empty_cache), "locusTable requires columns", fixed = TRUE)
 bad_loci <- gt_loci(loci)
 bad_loci$ploidy[1] <- 0
 expect_error(gt_loci(bad_loci), "Invalid ploidy at locus L.X1_target", fixed = TRUE)

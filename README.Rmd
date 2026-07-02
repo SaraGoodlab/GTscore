@@ -108,11 +108,12 @@ Run `perl AmpliconReadCounter.pl --help` for the current options. The [manual](M
 
 #### Setting up directories and running AmpliconReadCounter.pl
 
-create a folder with the sampleFiles.txt file containing names of all the samples you'd like to genotype
+From the repository root, put the FASTQ files listed in `example/sampleFiles.txt` in `samples/` and run:
 
-You can run AmpliconReadCounter.pl from the command line using the following example:
-  perl AmpliconReadCounter.pl -p example/primerProbeFile.txt --files example/sampleFiles.txt
-
+```bash
+perl AmpliconReadCounter.pl --panel example/primerProbeFile.txt \
+  --samples example/sampleFiles.txt --in-dir samples
+```
 
 If you prefer to run this through R then you can use the following example:
 

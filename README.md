@@ -121,13 +121,13 @@ report embeds the data for these plots, so its size grows with the
 number of biallelic calls.
 
 FASTQ runs include read assignment automatically. For a run from count
-tables, pass `--read-summary example/GTscore_individualSummary.txt` to include
-the original read assignment. Add `--duplicates` to show duplicate
-candidates. When no pair thresholds are supplied, the report uses the
-example screening values of 80% genotype match and 75% shared loci. You
-can override either value with `--min-match` or `--min-common`. The
-report shows up to 100 candidates per analysis mode and links to the
-duplicate TSV.
+tables, pass `--read-summary example/GTscore_individualSummary.txt` to
+include the original read assignment. Add `--duplicates` to show
+duplicate candidates. When no pair thresholds are supplied, the report
+uses the example screening values of 80% genotype match and 75% shared
+loci. You can override either value with `--min-match` or
+`--min-common`. The report shows up to 100 candidates per analysis mode
+and links to the duplicate TSV.
 
 Add `--call-diagnostics` to write `callDiagnostics_singleSNPs.tsv`,
 `callDiagnostics_haplotypes.tsv`, or both. The TSV includes one row per
@@ -193,16 +193,19 @@ The program:
   can be used for the primer but this may significantly increase run
   timing depending on variation in primer lengths across loci.
 
-Run `perl AmpliconReadCounter.pl --help` for the current options. The [manual](MANUAL.md#standalone-read-counter) explains standalone counting and diagnostic output.
+Run `perl AmpliconReadCounter.pl --help` for the current options. The
+[manual](MANUAL.md#standalone-read-counter) explains standalone counting
+and diagnostic output.
 
 #### Setting up directories and running AmpliconReadCounter.pl
 
-create a folder with the sampleFiles.txt file containing names of all
-the samples you’d like to genotype
+From the repository root, put the FASTQ files listed in
+`example/sampleFiles.txt` in `samples/` and run:
 
-You can run AmpliconReadCounter.pl from the command line using the
-following example: perl AmpliconReadCounter.pl -p example/primerProbeFile.txt
-–files example/sampleFiles.txt
+``` bash
+perl AmpliconReadCounter.pl --panel example/primerProbeFile.txt \
+  --samples example/sampleFiles.txt --in-dir samples
+```
 
 If you prefer to run this through R then you can use the following
 example:

@@ -164,6 +164,7 @@ sub run_sample_jobs {
     my (@results, $reused);
     for my $index (0..$#$samples) {
         my $fh = open_input(File::Spec->catfile($work, "job-$index"));
+        local $/;
         my $record = <$fh>;
         close $fh or die "Cannot close sample job record: $!\n";
         my ($name, $hit, $digest, $absolute_path) = split /\0/, $record;

@@ -48,7 +48,17 @@ jobs:
           mkdir -p .deps
           export R_LIBS_USER="$PWD/.deps"
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
-          Rscript --vanilla -e 'for (pkg in c("renv", "BiocManager")) if (!requireNamespace(pkg, quietly=TRUE)) install.packages(pkg, repos="https://cloud.r-project.org"); renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE); BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)'
+          Rscript --vanilla -e '
+            for (pkg in c("renv", "BiocManager")) {
+              if (!requireNamespace(pkg, quietly=TRUE)) install.packages(pkg, repos="https://cloud.r-project.org")
+            }
+            renv::restore(library=Sys.getenv("R_LIBS_USER"), prompt=FALSE)
+            if (!length(find.package("Rcpp", quiet=TRUE)) || packageVersion("Rcpp") != "1.0.12") {
+              install.packages("https://cloud.r-project.org/src/contrib/Archive/Rcpp/Rcpp_1.0.12.tar.gz",
+                               repos=NULL, type="source")
+            }
+            BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)
+          '
       - name: Exercise alignment and workbook export
         run: GTSCORE_TEST_MSA=1 Rscript --vanilla tests/test-diagnostics.R
 

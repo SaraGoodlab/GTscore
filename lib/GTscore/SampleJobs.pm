@@ -77,7 +77,7 @@ sub run_sample_job {
     my $reused = -d $target;
     if (!$reused) {
         my $temp = File::Temp->newdir('.partial-XXXXXXXX', DIR => $root);
-        my $result = $count->($sample, $path, "$temp", '');
+        my $result = $count->($path, "$temp", '');
         my $json = encode_json($result) . "\n";
         write_record($temp, 'counts.json', sha256_hex($json) . "\n" . $json);
         check_sample_stamp($path, $stamp, $absolute_path);

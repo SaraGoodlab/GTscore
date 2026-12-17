@@ -6,7 +6,7 @@ use Exporter 'import';
 use GTscore::IUPAC qw(char_class complement);
 use GTscore::IO qw(open_input read_line validate_id);
 
-our @EXPORT_OK = qw(load_panel classify_read primer_loci haplotype_alleles);
+our @EXPORT_OK = qw(load_panel classify_read primer_loci);
 
 sub compile_probe {
     my ($probe, $where) = @_;

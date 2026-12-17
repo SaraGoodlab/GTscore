@@ -326,16 +326,6 @@ polyGen <- function(locusTable, readCounts, p_thresh = 0.05, epsilon = 0.01, dia
   })
 }
 
-# Legacy single-row helper for scripts that pass a combined locus and read vector.
-genoSetup <- function(genoData, epsilon = 0.01, p_thresh = 0.05) {
-  locus <- data.frame(Locus_ID = genoData[[1]], ploidy = genoData[[2]], alleles = genoData[[3]])
-  entries <- genoData[-seq_len(3)]
-  samples <- if (is.null(names(entries))) as.character(seq_along(entries)) else names(entries)
-  reads <- matrix(unname(entries), nrow = 1, dimnames = list(locus$Locus_ID, samples))
-  result <- polyGen(locus, reads, p_thresh = p_thresh, epsilon = epsilon)[1, ]
-  if (is.null(names(entries))) unname(result) else result
-}
-
 # Read count correction
 
 # Read correction truncates fractional counts toward zero, matching the Campbell calculation.
@@ -363,11 +353,6 @@ gt_correct_counts <- function(locusTable, readCounts) {
   gt_allele_counts(loci, reads$samples, values)
 }
 
-gt_format_counts <- function(counts, alleles) {
-  # The unused alleles argument keeps the same interface as gt_campbell_calls.
-  sprintf("%.0f,%.0f", counts[1, ], counts[2, ])
-}
-
 gt_campbell_calls <- function(counts, alleles) {
   # Nate Campbell's GT-seq method (https://github.com/GTseq).
   zero_count <- 0.1
@@ -384,14 +369,17 @@ gt_campbell_calls <- function(counts, alleles) {
   calls
 }
 
-gt_correction_table <- function(reads, process = gt_format_counts) {
-  alleles <- reads$allele_list
-  if (is.null(alleles)) alleles <- strsplit(reads$allele_order, ",", fixed = TRUE)
+gt_correction_table <- function(reads, campbell_calls = FALSE) {
   result <- matrix(character(), length(reads$locus_ids), length(reads$samples),
                    dimnames = list(reads$locus_ids, reads$samples))
   if (!length(result)) return(result)
   for (i in seq_along(reads$locus_ids)) {
-    result[i, ] <- process(reads$values[[i]], alleles[[i]])
+    counts <- reads$values[[i]]
+    result[i, ] <- if (campbell_calls) {
+      gt_campbell_calls(counts, reads$allele_list[[i]])
+    } else {
+      sprintf("%.0f,%.0f", counts[1, ], counts[2, ])
+    }
   }
   result
 }
@@ -403,22 +391,8 @@ correctReads <- function(locusTable, readCounts, ..., locus_table = locusTable, 
 
 campbellStyle <- function(locusTable, readCounts, ..., locus_table = locusTable, read_counts = readCounts) {
   gt_check_unused_args(...length())
-  gt_correction_table(gt_correct_counts(locus_table, read_counts), gt_campbell_calls)
+  gt_correction_table(gt_correct_counts(locus_table, read_counts), campbell_calls = TRUE)
 }
-
-gt_correct_row <- function(readData, process) {
-  alleles <- strsplit(readData[[3]], ",", fixed = TRUE)[[1]]
-  values <- readData[-seq_len(4)]
-  samples <- if (is.null(names(values))) as.character(seq_along(values)) else names(values)
-  counts <- gt_count_matrix(values, readData[[1]], samples, length(alleles))
-  adjusted <- gt_correct_locus(counts, readData[[4]], readData[[1]])
-  process(adjusted, alleles)
-}
-
-# Legacy single-row correction and calling helpers.
-readCorrection <- function(readData) gt_correct_row(readData, gt_format_counts)
-
-campbellType <- function(readData) gt_correct_row(readData, gt_campbell_calls)
 
 # Quality control
 
@@ -519,10 +493,6 @@ summarizeQC <- function(genotypes, allele_reads, locus_table = NULL) {
     stringsAsFactors = FALSE
   )
   list(locus = locus[order(locus$Locus_ID), ], sample = sample[order(sample$sample), ])
-}
-
-gt_qc <- function(genotypes, alleleReads, locusTable = NULL) {
-  summarizeQC(genotypes, alleleReads, locusTable)
 }
 
 summarizeGTscore <- function(alleleReads, locusTable, genotypes, ..., locus_table = locusTable,

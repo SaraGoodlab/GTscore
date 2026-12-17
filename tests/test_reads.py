@@ -480,7 +480,7 @@ class ReadTests(unittest.TestCase):
         self.assertTrue((run_dir / "samplePlots_singleSNPs" / "S-a.1_scatter.jpg").exists())
 
         html = (run_dir / "QC_report.html").read_text()
-        self.assertEqual(html.count('<section class="mode"'), 2)
+        self.assertEqual(html.count(' data-mode>'), 2)
         self.assertIn("Read assignment", html)
         self.assertIn("4.8%", html)
         self.assertIn("1 pair meets the screening criteria", html)

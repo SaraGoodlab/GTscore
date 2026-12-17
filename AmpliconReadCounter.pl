@@ -71,7 +71,7 @@ my %detail_names = (
 
 my %count_options = (format => $format, batch_size => $batch_size, details => \%detail_names);
 my $count = sub {
-    my (undef, $path, $dir, $stem) = @_;
+    my ($path, $dir, $stem) = @_;
     return count_sample($panel, $path, \%count_options, $dir, $stem);
 };
 
@@ -106,7 +106,7 @@ for my $i (0..$#samples) {
             copy($from, $to) or die "Cannot copy $from to $to: $!\n";
         }
     } else {
-        $result = $count->($sample, $path, $stage, $stem);
+        $result = $count->($path, $stage, $stem);
     }
     $tables->add_sample($sample, $result);
 }

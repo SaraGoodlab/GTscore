@@ -202,7 +202,7 @@ gt_report_mode <- function(handle, result) {
   diagnostics <- result$diagnostics
   duplicate_result <- result$duplicate_result
   label <- gt_report_modes[[kind]]
-  writeLines(c(paste0('<section class="mode" id="', kind, '" data-mode>'),
+  writeLines(c(paste0('<section id="', kind, '" data-mode>'),
                paste0('<h2>', label, '</h2>'),
                '<dl class="cards">',
                gt_report_card("Samples", gt_report_number(ncol(calls))),

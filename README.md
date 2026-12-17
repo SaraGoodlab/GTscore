@@ -744,11 +744,6 @@ singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
 
 ![](docs/readme-figures/locus-contamination-maf-1.png)<!-- -->
 
-<!-- Get list of loci with high contamination score -->
-<!-- ```{r} -->
-<!-- singleSNP_summary %>% filter(conScore>0.3) -->
-<!-- ``` -->
-
 ``` r
 write.table(polyGenResults_singleSNP, file.path(example_output_dir, "polyGenResults_singleSNP.txt"),
             quote=FALSE, sep="\t", col.names=NA)

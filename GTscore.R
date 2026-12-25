@@ -760,7 +760,10 @@ gt_genotype_plot <- function(first, second, calls, type, title, by_sample) {
     layer <- if (by_sample) ggplot2::geom_point(ggplot2::aes(first, second, color = state)) else {
       ggplot2::geom_point(ggplot2::aes(first, second, color = calls))
     }
-    plot + layer + ggplot2::coord_fixed() + ggplot2::labs(x = "Allele 1 reads", y = "Allele 2 reads", color = "Genotype")
+    # Keep the panel square even when one allele has few or no reads.
+    limits <- c(0, max(1, first, second))
+    plot + layer + ggplot2::coord_fixed(xlim = limits, ylim = limits) +
+      ggplot2::labs(x = "Allele 1 reads", y = "Allele 2 reads", color = "Genotype")
   }
 }
 

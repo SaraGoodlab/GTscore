@@ -9,25 +9,26 @@ gt_report_escape <- function(value) {
   gsub("'", "&#39;", value, fixed = TRUE)
 }
 
+# Keep the original numbers for sorting even when the displayed values round to a tie.
 gt_report_pct <- function(value) {
   result <- rep(NA_character_, length(value))
   finite <- is.finite(value)
   result[finite] <- sprintf("%.1f%%", 100 * value[finite])
-  result
+  structure(result, sort_value = value)
 }
 
 gt_report_number <- function(value, digits = 0L) {
   result <- rep(NA_character_, length(value))
   finite <- is.finite(value)
   result[finite] <- formatC(value[finite], format = "f", digits = digits, big.mark = ",")
-  result
+  structure(result, sort_value = value)
 }
 
 gt_report_total <- function(values) {
   if (all(is.na(values))) NA_real_ else sum(values, na.rm = TRUE)
 }
 
-gt_report_card <- function(label, value) {
+gt_report_stat <- function(label, value) {
   paste0("<div><dt>", gt_report_escape(label), "</dt><dd>", gt_report_escape(value), "</dd></div>")
 }
 
@@ -41,13 +42,13 @@ gt_report_start <- function(handle, stylesheet, modes, options) {
     '<title>GTscore QC report</title>', '<style>', readLines(stylesheet, warn = FALSE), '</style>',
     '</head>', '<body>', '<a class="skip-link" href="#report-main">Skip to report</a>',
     '<header class="page-header"><div class="page-width">',
-    '<h1>GTscore QC report</h1>',
+    '<h1>GTscore <span>Quality control report</span></h1>',
     '<nav aria-label="Report sections">', '<a href="#read-assignment">Read assignment</a>', links, '</nav>',
     '</div></header>', '<main class="page-width" id="report-main">',
     '<section class="run-info" aria-label="Run settings">',
     paste0('<span>Likelihood cutoff <strong>', gt_report_escape(options$p_thresh), '</strong></span>'),
     paste0('<span>Error rate <strong>', gt_report_escape(options$epsilon), '</strong></span>'),
-    '<a href="run.tsv">Run settings TSV</a>', '<a href="inputs.tsv">Input checksums</a>',
+    '<div class="downloads"><a href="run.tsv">Run settings TSV</a>', '<a href="inputs.tsv">Input checksums</a></div>',
     '</section>'
   ), handle)
 }
@@ -62,8 +63,14 @@ gt_report_table <- function(handle, values, label, actions = NULL, call_rate = N
     return(invisible(NULL))
   }
 
-  headings <- paste0('<th scope="col">', gt_report_escape(names(values)), '</th>')
-  cells <- lapply(values, function(column) paste0('<td>', gt_report_escape(column), '</td>'))
+  headings <- paste0('<th scope="col" data-sort>', gt_report_escape(names(values)), '</th>')
+  cells <- lapply(values, function(column) {
+    number <- attr(column, "sort_value")
+    key <- if (is.null(number)) "" else {
+      paste0(' data-value="', ifelse(is.finite(number), sprintf("%.17g", number), ""), '"')
+    }
+    paste0('<td', key, '>', gt_report_escape(column), '</td>')
+  })
   cells[[1]] <- paste0('<th scope="row">', gt_report_escape(values[[1]]), '</th>')
   if (!is.null(actions)) {
     headings <- c(headings, '<th scope="col">Scatterplot</th>')
@@ -97,9 +104,9 @@ gt_read_summary_validate <- function(summary) {
 }
 
 gt_report_read_assignment <- function(handle, summary, samples) {
-  writeLines('<section id="read-assignment"><h2>Read assignment</h2>', handle)
+  writeLines('<section id="read-assignment"><div class="section-heading"><h2>Read assignment</h2>', handle)
   if (is.null(summary)) {
-    writeLines(c("<p>Read assignment is available for FASTQ runs and count-table runs with a read summary.</p>",
+    writeLines(c("</div><p>Read assignment is available for FASTQ runs and count-table runs with a read summary.</p>",
                  "</section>"), handle)
     return(invisible(NULL))
   }
@@ -109,26 +116,37 @@ gt_report_read_assignment <- function(handle, summary, samples) {
   off_target <- data[["Off-target Reads"]]
   primer_only <- data[["Primer Only Reads"]]
   probe <- data[["Primer Probe Reads"]]
-  has_ambiguity_counts <- "Ambiguous Reads" %in% names(data)
-  ambiguous <- if (has_ambiguity_counts) data[["Ambiguous Reads"]] else rep(NA_real_, length(samples))
-  writeLines(c('<dl class="cards">',
-               gt_report_card("Total reads", gt_report_number(gt_report_total(total))),
-               gt_report_card("Primer and probe", gt_report_number(gt_report_total(probe))),
-               gt_report_card("Ambiguous reads", gt_report_number(gt_report_total(ambiguous))),
-               '</dl>'), handle)
-  if (anyNA(rows)) {
-    writeLines("<p>Samples missing from the read summary have blank read counts.</p>", handle)
+  ambiguous <- data[["Ambiguous Reads"]]
+  categories <- list("Primer and probe" = probe, "Primer only" = primer_only, "Off-target" = off_target)
+  if (!is.null(ambiguous)) categories[["Ambiguous"]] <- ambiguous
+  reads <- gt_report_total(total)
+  counts <- vapply(categories, gt_report_total, numeric(1))
+  writeLines(paste0('<span class="read-total">Total reads <strong>', gt_report_escape(gt_report_number(reads)),
+                    '</strong></span></div>'), handle)
+
+  # Only show a composition when the categories account for every reported read.
+  reported <- !is.na(rows)
+  classified <- Reduce(`+`, categories)
+  complete <- isTRUE(reads > 0 && all(classified[reported] == total[reported]))
+  if (complete) {
+    writeLines(c('<div class="read-bar" aria-hidden="true">',
+                 sprintf('<span style="flex-grow:%.12g"></span>', counts / reads), '</div>'), handle)
   }
-  if (!has_ambiguity_counts) {
+  shares <- if (complete) paste0("<strong>", gt_report_pct(counts / reads), "</strong> ") else ""
+  writeLines(c(if (complete) '<ul class="read-key">' else '<ul class="read-key counts-only">',
+               paste0('<li>', names(categories), ' ', shares, '<span>', gt_report_escape(gt_report_number(counts)),
+                      '</span></li>'), '</ul>'), handle)
+
+  display <- data.frame(Sample = samples, "Total reads" = gt_report_number(total), check.names = FALSE)
+  for (name in names(categories)) display[[name]] <- gt_report_number(categories[[name]])
+  if (!is.null(ambiguous)) display[["Ambiguous rate"]] <- gt_report_pct(gt_ratio(ambiguous, total))
+  gt_report_table(handle, display, "Read assignment by sample")
+  if (anyNA(rows)) {
+    writeLines("<p>Samples missing from the read summary have dashes in place of counts. Totals exclude these samples.</p>", handle)
+  }
+  if (is.null(ambiguous)) {
     writeLines("<p>This read summary predates the ambiguous-read count.</p>", handle)
   }
-  display <- data.frame(Sample = samples, "Total reads" = gt_report_number(total),
-                        "Primer and probe" = gt_report_number(probe),
-                        "Primer only" = gt_report_number(primer_only),
-                        "Off-target" = gt_report_number(off_target),
-                        "Ambiguous" = gt_report_number(ambiguous),
-                        "Ambiguous rate" = gt_report_pct(gt_ratio(ambiguous, total)), check.names = FALSE)
-  gt_report_table(handle, display, "Read assignment by sample")
   writeLines('</section>', handle)
 }
 
@@ -174,22 +192,29 @@ gt_report_plot_data <- function(handle, kind, loci, reads, calls, biallelic) {
   if (!any(biallelic) || !ncol(calls)) return(invisible(NULL))
   writeLines(c(paste0('<section class="scatter-panel" id="', kind, '-plot" tabindex="-1" hidden>'),
                '<div class="scatter-heading"><h3 data-plot-title></h3>',
+               '<div class="downloads">',
+               '<button type="button" data-download="png">Download PNG</button>',
+               '<button type="button" data-download="svg">Download SVG</button>',
                '<button type="button" data-plot-close>Close</button></div>',
-               '<output data-plot-summary aria-live="polite"></output>',
-               '<canvas width="720" height="450" role="img"></canvas>',
-               '<ul class="legend"><li class="no-call">No call</li><li class="single">Single-allele call</li>',
-               '<li class="mixed">Mixed-allele call</li></ul></section>',
+               '</div><output data-plot-summary aria-live="polite"></output>',
+               '<div class="plot-layout"><div data-plot-graph></div>',
+               '<div class="plot-info"><ul class="legend" aria-label="Genotype counts"></ul>',
+               '<p>Hover or tap a point, or focus the plot and use the arrow keys.</p>',
+               '<div data-point-details aria-live="polite"></div>',
+               '</div></div></section>',
                '<script type="text/plain" data-plot-counts>'), handle)
-  # Rows contain the 1-based locus index, a diploid flag and a semicolon-separated point list.
-  # Each point has two comma-separated counts and a state (0 no call, 1 single allele, 2 mixed).
-  # Prepared counts and points follow colnames(calls), so the 1-based sample index selects a point.
+  # Keep identifiers out of the script markup and independent of the sortable tables.
+  encode <- function(x) utils::URLencode(enc2utf8(x), reserved = TRUE, repeated = TRUE)
+  writeLines(paste(encode(colnames(calls)), collapse = "\t"), handle)
+  # Each point stores both counts and the dosage of allele 2 (-1 for no call).
   for (i in which(biallelic)) {
     counts <- reads$values[[i]]
     alleles <- gt_locus_alleles(loci)[[i]]
-    pure <- vapply(alleles, function(allele) paste(rep(allele, loci$ploidy[i]), collapse = ","), character(1))
-    state <- ifelse(gt_called(calls[i, ]), ifelse(calls[i, ] %in% pure, 1L, 2L), 0L)
-    points <- paste(paste(counts[1, ], counts[2, ], state, sep = ","), collapse = ";")
-    writeLines(paste(i, as.integer(loci$ploidy[i] == 2L), points, sep = "\t"), handle)
+    tokens <- gt_call_tokens(calls[i, ], loci$Locus_ID[i], colnames(calls), alleles, loci$ploidy[i])
+    dosage <- vapply(tokens, function(call) if (length(call)) sum(call == alleles[2]) else -1L, integer(1))
+    points <- paste(paste(counts[1, ], counts[2, ], dosage, sep = ","), collapse = ";")
+    writeLines(paste(i, loci$ploidy[i], encode(loci$Locus_ID[i]), encode(loci$alleles[i]), points,
+                     sep = "\t"), handle)
   }
   writeLines('</script>', handle)
 }
@@ -203,20 +228,20 @@ gt_report_mode <- function(handle, result) {
   duplicate_result <- result$duplicate_result
   label <- gt_report_modes[[kind]]
   writeLines(c(paste0('<section id="', kind, '" data-mode>'),
-               paste0('<h2>', label, '</h2>'),
-               '<dl class="cards">',
-               gt_report_card("Samples", gt_report_number(ncol(calls))),
-               gt_report_card("Loci", gt_report_number(nrow(calls))),
-               gt_report_card("Overall call rate", gt_report_pct(gt_ratio(sum(qc$sample$Called), length(calls)))),
-               gt_report_card("Balance tests", gt_report_number(sum(qc$sample$BalanceEligible))),
-               '</dl>',
-               paste0('<p>', if (result$corrected) 'Read depths use corrected allele counts.' else 'Read depths use input allele counts.',
-                      ' Imbalance is the fraction of tested diploid heterozygotes that depart from 1:1 allele balance.</p>'),
+               paste0('<div class="section-heading"><h2>', label, '</h2>'),
                '<div class="downloads">',
                paste0('<a href="sampleSummary_', kind, '.tsv">Sample summary TSV</a>'),
                paste0('<a href="locusSummary_', kind, '.tsv">Locus summary TSV</a>'),
                if (!is.null(diagnostics)) paste0('<a href="', gt_report_escape(basename(diagnostics)), '">Per-call diagnostics TSV</a>'),
-               '</div>'), handle)
+               '</div></div>',
+               '<dl class="stats">',
+               gt_report_stat("Samples", gt_report_number(ncol(calls))),
+               gt_report_stat("Loci", gt_report_number(nrow(calls))),
+               gt_report_stat("Overall call rate", gt_report_pct(gt_ratio(sum(qc$sample$Called), length(calls)))),
+               gt_report_stat("Balance tests", gt_report_number(sum(qc$sample$BalanceEligible))),
+               '</dl>',
+               paste0('<p>', if (result$corrected) 'Read depths use corrected allele counts.' else 'Read depths use input allele counts.',
+                      ' Imbalance is the percentage of tested diploid heterozygotes that depart from a 1:1 ratio (p ≤ 0.05).</p>')), handle)
 
   biallelic <- gt_locus_widths(loci) == 2L
   sample <- qc$sample[order(qc$sample$GenotypeRate, qc$sample$sample), , drop = FALSE]

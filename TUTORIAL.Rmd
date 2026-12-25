@@ -1,0 +1,517 @@
+---
+title: "GT-score: Pipeline for genotyping and troubleshooting amplicon sequencing data"
+author: "Garrett McKinney"
+date: "6/23/2020"
+output: github_document
+---
+
+<!-- TUTORIAL.md is generated from TUTORIAL.Rmd. Please edit that file -->
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, fig.path = "docs/tutorial-figures/", error = FALSE)
+```
+
+```{r load packages, include=FALSE}
+library(dplyr)
+library(ggplot2)
+
+```
+
+## Run GTscore
+
+You can follow the R examples with the [bundled counts](#about-the-data). To explore the same data in a browser, run the [example in the manual](MANUAL.md#get-started). Both routes start with the SNP count tables.
+
+The commands in this section start from FASTQ files. They require a primer and probe panel and a sample manifest. Choose a results directory that does not exist yet. Before running the command, install the [core dependencies](DEPENDENCIES.md).
+
+```bash
+Rscript /path/to/GTscore/GTscore_pipeline.R \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
+  --out-dir results --mode both --genepop
+```
+
+The repository includes the example manifest and panel. Supply the matching FASTQ files in `samples/` or use a manifest that lists the files you have. List one FASTQ path per line. To set the sample IDs yourself, use two tab-separated columns named `Sample` and `Path`. The pipeline looks for relative paths under `--in-dir` or, if you omit it, the working directory. It detects gzip by filename and reads every member of a concatenated gzip file.
+
+The counter buffers up to 25,000 distinct sequences per batch by default. Change the limit with `--batch-size` in the pipeline or `--batchSize` in the Perl counter. Smaller batches save memory. A sequence that appears in several batches may need to be matched against the probes again. If you request read listings, the counter merges batches on disk to produce one sorted row per sequence.
+
+### Parallel and resumable counting
+
+```bash
+Rscript /path/to/GTscore/GTscore_pipeline.R \
+  --panel example/primerProbeFile.txt --samples example/sampleFiles.txt --in-dir samples \
+  --out-dir results --mode both --workers 4 --sequence-budget 100000 \
+  --checkpoint-dir count-checkpoints --retries 1
+```
+
+The counter processes one sample at a time by default. To count more at once, set `--workers` and use a Perl build that supports `fork`. Each worker keeps its panel and count data in memory and buffers up to `--batch-size` distinct sequences. To stay within `--sequence-budget`, the counter can use fewer workers or smaller batches. Total memory use also depends on read length and the panel. The counter writes results in manifest order.
+
+Set `--checkpoint-dir` to save a checkpoint for each completed sample. Keep checkpoints outside the results directory so you can manage their disk use separately. After an interruption or failure, rerun with the same checkpoint directory and a fresh results path. The counter checks the FASTQ contents and reuses a checkpoint if the sample ID, panel, input format, counting settings, and counter code match. It prints how many checkpoints it reused. Set `--retries` to give a sample another attempt after a counting error. The default is zero retries.
+
+In the standalone Perl counter, the corresponding flags are `--workers`, `--sequenceBudget`, `--checkpointDir`, and `--retries`. Checkpoints include any per-sample read listings you request. Old checkpoints stay on disk when the inputs or counting settings change.
+
+To reuse existing counts, pass `--locus-table` and `--allele-reads`. Choose `--mode singleSNPs` or `--mode haplotypes` to match the tables. Use `--p-thresh` and `--epsilon` to control genotype calling. If your SNP table includes correction factors, apply them with `--correct-reads`. To export to Rubias with metadata, pass `--rubias --metadata FILE` and supply the columns `sample_type`, `repunit`, `collection`, and `indiv`. Use `--duplicates` to screen for duplicate samples. Run `Rscript GTscore_pipeline.R --help` for the full list of options.
+
+For run settings, input checksums, and software versions, see `run.tsv`, `inputs.tsv`, and `session-info.txt` in the results directory.
+
+### Read assignment and QC
+
+The counter tallies a read as ambiguous if it supports both alleles at a SNP or has probe support at multiple candidate loci. Ambiguous reads contribute zero allele counts. To count a haplotype, the read must support one allele at every SNP position. When loci share a primer prefix, a unique probe match determines which locus gets the read. If no probe matches, the counter adds the read to a locus summary only when the primer identifies a single locus.
+
+Find `Ambiguous Reads` and `Ambiguous Proportion` in `GTscore_individualSummary.txt`. The locus summary tallies ambiguous reads for each implicated locus. With `--printDiscarded`, the Perl counter writes ambiguous and unmatched sequences to separate files. Use a new output directory or prefix to preserve existing files.
+
+In `summarizeSamples()`, `Heterozygosity` uses all assayed loci as its denominator. `HeterozygosityCalled` uses only loci with a call. Pass the locus table as the third argument so the balance test can identify the two called alleles at multiallelic loci.
+
+GTscore tests each diploid heterozygote with positive depth across the two called alleles. The two-sided exact binomial test asks whether the read counts depart from a 1:1 ratio. **Balance tests** (`BalanceEligible`) counts these calls. **Imbalance** (`conScore`) gives the fraction with p ≤ 0.05. The summaries also report the number of genotype calls. Rates with a zero denominator are `NA`.
+
+Genepop export includes diploid loci by default. Set the legacy flag `export_paralogs=TRUE` to include haploid loci too. Genepop supports those two ploidies. Rubias export uses diploid loci and matches metadata by unique `indiv` values. [Genepop input format](https://f-rousset.r-universe.dev/genepop/doc/the-input-file.html) · [Rubias input format](https://www.icesi.edu.co/CRAN/web/packages/rubias/vignettes/rubias-overview.html)
+
+### QC report and per-call diagnostics
+
+Add `--qc-report` to write `QC_report.html`. With `--mode both`, the report contains SNP and haplotype results. You can search by ID, flag low call rates or high imbalance, and sort by any data column. The report embeds the plot data, so the file grows with the number of biallelic calls.
+
+Try these two views in the bundled example.
+
+1. In **Samples**, click **Imbalance** twice to sort from highest to lowest. Select **Inspect** for `KAROL05_0009_KAROL05_0010`, one of the three mixed samples. Each point represents one diploid biallelic locus. The sample plot covers 1,230 of the 1,329 loci because the other 99 are tetraploid.
+2. In **Loci**, search for `RAD7874_18` and select **Inspect**. Each point represents one of the 275 samples. At this tetraploid locus, the colours distinguish all five observed genotypes, from `A,A,A,A` to `C,C,C,C`. The legend also counts no-calls. The diploid balance test does not apply to this locus.
+
+Hover over or tap a point to see the ID, genotype and counts for both alleles. Use the arrow keys with the plot in focus to move between points. The plot summary gives the mean depth, including zero counts, and the genotype rate among the observations shown. Save individual figures with **Download PNG** or **Download SVG**. To generate all eligible scatterplots as JPEGs, run the pipeline with `--plots`.
+
+The report includes read assignment for FASTQ runs. With count tables, pass `--read-summary example/GTscore_individualSummary.txt` to include read assignment from the original run. Add `--duplicates` to show up to 100 candidate pairs per mode and link to the duplicate TSV. The report screens at 80% genotype match and 75% shared loci by default. Use `--min-match` or `--min-common` to change either cutoff.
+
+Use `--call-diagnostics` to write `callDiagnostics_singleSNPs.tsv`, `callDiagnostics_haplotypes.tsv`, or both. Each locus and sample has a row with the final genotype, the gap between the two best log likelihoods (natural logs), the likelihood-ratio p-value, and the no-call reason. The row also gives the depth from the counts the caller used, with corrections applied if enabled. In R, pass `diagnostics_file = "calls.tsv"` to `polyGen()` to write the same kind of file.
+
+| No-call reason | Meaning |
+| --- | --- |
+| `zero_depth` | The total allele depth used by the caller is zero. |
+| `no_finite_likelihood` | The model assigned no finite likelihood to any candidate genotype. |
+| `likelihood_tie` | Two or more candidates tied for the best likelihood. |
+| `insufficient_likelihood_gap` | The best candidate missed the likelihood-ratio cutoff. |
+
+`NoCallReason` is `NA` for a called genotype. The gap and p-value are `NA` when there is no likelihood comparison, such as a locus with a single possible genotype. The gap can be `Inf` when several candidates were considered and exactly one had a finite likelihood.
+
+For input formats, command examples, output definitions, and troubleshooting, see the [fork manual](MANUAL.md). The [original Word manual](GTScoreDocumentation%20V1.3.docx) describes the original release.
+
+## About the data
+
+The R examples start with the bundled SNP locus table, allele counts, and sample read summary. Rendering the tutorial reruns genotype calling, QC, duplicate comparisons, summary plots, and exports. It generates the six example scatterplots from the same counts and skips FASTQ processing. [Build instructions](DEPENDENCIES.md#build-the-readme-and-tutorial)
+
+The example uses a subset of the Chinook salmon sequences from McKinney et al. (2020), “Dense SNP panels resolve closely related Chinook salmon populations,” *Canadian Journal of Fisheries and Aquatic Sciences* 77, 451–461 ([DOI 10.1139/cjfas-2019-0067](https://doi.org/10.1139/cjfas-2019-0067)). The sequence data are available from [NCBI BioProject PRJNA561127](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA561127). Read totals from complete archived runs can differ from those in the bundled subset.
+
+To show what contamination looks like in the QC results, I made three mixed samples. I combined reads from KAROL05_0009 with KAROL05_0010, KAROL05_0025 with KAROL05_0026, and KAROL05_0028 with KAROL05_0029.
+
+## Count reads for amplicons
+
+The Perl script `AmpliconReadCounter.pl` counts how often each distinct sequence occurs in a sample and checks it against the primers and probes. It leaves off-target reads out of the allele counts and reports read assignment by sample and locus.
+
+To speed up matching, the counter trims every primer to the length of the shortest primer by default. Matching full-length primers can take much longer if primer lengths vary across loci.
+
+Run `perl AmpliconReadCounter.pl --help` for the current options. For standalone counting and diagnostic output, see the [manual](MANUAL.md#standalone-read-counter).
+
+#### Setting up directories and running AmpliconReadCounter.pl
+
+Put the FASTQ files listed in `example/sampleFiles.txt` in `samples/`. Run the command from the repository root.
+
+```bash
+perl AmpliconReadCounter.pl --panel example/primerProbeFile.txt \
+  --samples example/sampleFiles.txt --in-dir samples
+```
+
+To run the same counter from R, use this call.
+
+```{r count reads for amplicons, eval=FALSE}
+system2("perl",
+        args=shQuote(c("AmpliconReadCounter.pl", "-p", "example/primerProbeFile.txt",
+                       "--files", "example/sampleFiles.txt", "--inDir", "samples")))
+
+```
+
+AmpliconReadCounter.pl writes a locus table and an allele count table for each mode, plus two read summaries. These are the default filenames.
+
+* LocusTable_singleSNPs.txt
+* AlleleReads_singleSNPs.txt
+* LocusTable_haplotypes.txt
+* AlleleReads_haplotypes.txt
+* GTscore_individualSummary.txt
+* GTscore_locusSummary.txt
+
+```{r, message=FALSE}
+#load GTscore
+source("GTscore.R")
+
+#load locus table and allele reads file
+singleSNP_locusTable<-read.delim("example/LocusTable_singleSNPs.txt",header=TRUE,stringsAsFactors=FALSE)
+singleSNP_alleleReads<-read.delim("example/AlleleReads_singleSNPs.txt",header=TRUE,row.names=1,stringsAsFactors=FALSE,check.names=FALSE)
+
+head(singleSNP_locusTable)
+singleSNP_alleleReads[1:5,1:5]
+
+```
+
+The code examples write their output tables to a separate directory.
+
+```{r example-output-directory}
+example_output_dir <- "doc-example-output"
+dir.create(example_output_dir, showWarnings = FALSE)
+```
+
+## Adjusting read counts
+
+Read correction is optional. It requires correction factors in the primer/probe file.
+
+Ratios can depart from expectations when one allele amplifies more efficiently or when off-target reads add to one allele's count. A diverged duplicate can also skew the ratio at a tetraploid locus with disomic inheritance if only one copy carries the variant SNP.
+
+Read correction adjusts counts toward the expected allele ratios. GTscore uses Nate Campbell's GT-seq method (https://github.com/GTseq). If off-target sequence is skewing the counts, I suggest redesigning the probes where possible.
+
+```{r, eval=FALSE}
+singleSNP_alleleReads_adjusted<-correctReads(singleSNP_locusTable,singleSNP_alleleReads)
+
+#write to file
+write.table(singleSNP_alleleReads_adjusted, file.path(example_output_dir, "singleSNP_alleleReads_adjusted.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
+
+```
+
+## Genotyping
+
+Pass the locus table and allele counts from AmpliconReadCounter to `polyGen()`. It uses maximum likelihood to call single SNPs and microhaplotypes at multiple ploidy levels. McKinney et al. (2018) describe the algorithm.
+
+To reuse the counts for calling, summaries, or plots in R, run `prepareAlleleCounts()` once. The command-line pipeline does this automatically. Both workflows use the same input and output TSV formats.
+
+Use `p_thresh` to set the likelihood-ratio p-value cutoff (default 0.05) and `epsilon` to set the modeled error rate (default 0.01). Changing `p_thresh` affects genotype calling. The balance test retains its own cutoff of 0.05.
+
+```{r Genotyping}
+#generate singleSNP genotypes using the polyGen algorithm
+prepared_singleSNP_reads <- prepareAlleleCounts(singleSNP_locusTable, singleSNP_alleleReads)
+polyGenResults_singleSNP <- polyGen(singleSNP_locusTable, prepared_singleSNP_reads)
+
+polyGenResults_singleSNP[1:5,1:5]
+```
+
+## Sample summaries
+
+Load the bundled sample read summary.
+
+```{r}
+GTscore_individualSummary<-read.delim("example/GTscore_individualSummary.txt",header=TRUE,stringsAsFactors=FALSE)
+
+head(GTscore_individualSummary)
+```
+
+Get the per-sample SNP summary from the QC results.
+
+```{r}
+qc <- summarizeQC(polyGenResults_singleSNP, prepared_singleSNP_reads, singleSNP_locusTable)
+singleSNP_sampleSummary <- qc$sample
+head(singleSNP_sampleSummary)
+```
+
+Join the read counts and genotype QC by sample ID.
+
+```{r}
+GTscore_individualSummary<-merge(GTscore_individualSummary,singleSNP_sampleSummary,by.x="Sample",by.y="sample")
+```
+
+Plot the distribution of sample call rates.
+
+```{r histogram of genotype rate, warning=FALSE}
+ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=GenotypeRate),binwidth=0.03)+xlim(-0.01,1.01)+
+  labs(title="Sample Genotype Rate", x="Genotype Rate", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Plot the distribution of sample heterozygosity.
+
+```{r histogram of heterozygosity, warning=FALSE}
+ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=Heterozygosity),binwidth=0.03)+xlim(-0.01,1.01)+
+  labs(title="Sample Heterozygosity", x="Heterozygosity", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Compare genotype call rates with the number of primer-and-probe reads.
+
+```{r genotype rate vs primer probe reads}
+#dashed line added at 90% genotype rate, this is not a strict threshold, just a goal to aim for
+ggplot()+geom_point(data=GTscore_individualSummary,aes(x=Primer.Probe.Reads,y=GenotypeRate))+
+  labs(title="Genotype Rate vs Primer and Probe Reads per Sample", x="Primer Probe Reads", y="Genotype Rate")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))+
+  geom_hline(yintercept=0.9,lty="dashed")
+```
+
+Unusually high heterozygosity can point to contamination or elevated ploidy. All three mixed samples show elevated heterozygosity when plotted against primer-and-probe read counts.
+```{r heterozygosity vs primer probe reads}
+ggplot()+geom_point(data=GTscore_individualSummary,aes(x=Primer.Probe.Reads,y=Heterozygosity))+
+  labs(title="Heterozygosity vs Primer and Probe Reads per Sample", x="Primer Probe Reads", y="Heterozygosity")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))+
+  geom_hline(yintercept=0.3, lty="dashed")
+```
+
+The three mixed samples also sit well outside the range of the other samples in the plot of heterozygosity against call rate.
+```{r heterozygosity vs genotype rate}
+ggplot()+geom_point(data=GTscore_individualSummary,aes(x=GenotypeRate,y=Heterozygosity))+
+  labs(title="Heterozygosity vs Genotype Rate per Sample", x="Genotype Rate", y="Heterozygosity")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+The original workflow calls `conScore` the contamination score. The HTML report labels it **Imbalance**. In this example, the three mixed samples have the highest values for both imbalance and heterozygosity. Preferential amplification can also shift allele ratios, so a high score alone cannot establish contamination.
+```{r heterozygosity vs contamination score}
+ggplot()+geom_point(data=GTscore_individualSummary,aes(x=conScore,y=Heterozygosity))+
+  labs(title="Heterozygosity vs Contamination Score per Sample", x="Contamination Score", y="Heterozygosity")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+## Locus summaries
+
+Save the per-SNP QC table as a TSV.
+
+```{r}
+singleSNP_summary <- qc$locus
+
+head(singleSNP_summary)
+
+#write results
+write.table(singleSNP_summary, file.path(example_output_dir, "singleSNP_summary.txt"),
+            quote=FALSE, sep="\t", row.names=FALSE)
+```
+
+Start with the distribution of call rates across SNPs.
+
+```{r locus genotype rate, warning=FALSE}
+ggplot()+geom_histogram(data=singleSNP_summary,aes(x=GenotypeRate),binwidth=0.03)+xlim(-0.01,1.01)+
+  labs(title="Locus Genotype Rate", x="Genotype Rate", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Compare mean read depth across SNPs. At each SNP, `AvgReadDepth` averages only samples with positive depth.
+
+```{r locus read depth}
+ggplot()+geom_histogram(data=singleSNP_summary,aes(x=AvgReadDepth),binwidth=20)+
+  labs(title="Average Read Depth per SNP", x="Average Read Depth", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Compare the call rates with mean read depth.
+
+```{r locus genotype rate vs read depth}
+ggplot()+geom_point(data=singleSNP_summary,aes(x=AvgReadDepth,y=GenotypeRate))+ylim(0,1)+
+  labs(title="Genotype Rate vs Average Depth per SNP", x="Average Depth", y="Genotype Rate")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Plot minor allele frequencies across SNPs.
+
+```{r histogram of MAF, warning=FALSE}
+ggplot()+geom_histogram(data=singleSNP_summary,aes(x=minAF),binwidth=0.01)+
+  labs(title="Minor Allele Frequency Single SNP", x="Minor Allele Frequency", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+Plot major allele frequencies as well.
+
+```{r histogram of MajAF, warning=FALSE}
+ggplot()+geom_histogram(data=singleSNP_summary,aes(x=majAF),binwidth=0.01)+
+  labs(title="Major Allele Frequency Single SNP", x="Major Allele Frequency", y="Count")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))
+```
+
+## Quality control
+
+#### Identify duplicate samples
+
+`IDduplicateSamples()` compares samples in pairs. For each pair, `proportionCommon` is the fraction of loci with calls in both samples. `proportionMatch` is the fraction of those shared calls with the same genotype.
+
+```{r identify-duplicate-samples}
+polyGenResults_dupTest <- IDduplicateSamples(polyGenResults_singleSNP)
+head(polyGenResults_dupTest)
+```
+
+I screen for pairs with `proportionMatch` of at least 0.8 and `proportionCommon` of at least 0.75. The cutoffs depend on the markers and how closely related the samples are. In this plot, pairs that match at about 0.85 may be relatives.
+
+```{r plot IDduplicateSamples results}
+# Adjust these screening thresholds for your dataset.
+matchThresh=0.8
+commonThresh=0.75
+
+#plot results
+ggplot()+geom_point(data=polyGenResults_dupTest,aes(x=proportionCommon,y=proportionMatch))+
+  geom_segment(aes(x=commonThresh,xend=1,y=matchThresh,yend=matchThresh),lty="dashed")+
+  geom_segment(aes(x=commonThresh,xend=commonThresh,y=matchThresh,yend=1),lty="dashed")
+```
+
+Use the same cutoffs to list the candidate pairs.
+
+```{r}
+#filter to potentially duplicated samples using thresholds above
+polyGenResults_dupTest %>% filter(proportionMatch>=matchThresh,proportionCommon>=commonThresh)
+
+```
+
+#### Screen for possible contamination
+
+Use the heterozygosity plot to flag samples for a closer look.
+
+```{r identify contaminated samples (heterozygosity)}
+#plot heterozygosity vs genotype rate per sample
+#samples with unusually high heterozygosity relative to others are candidates for contamination
+# The three mixed samples fall above the dashed line in this example.
+ggplot()+geom_point(data=GTscore_individualSummary,aes(x=GenotypeRate,y=Heterozygosity))+
+  labs(title="Heterozygosity vs Genotype Rate per Sample", x="Genotype Rate", y="Heterozygosity")+
+  theme_bw()+theme(plot.title=element_text(hjust=0.5),plot.subtitle=element_text(hjust=0.5))+
+  geom_hline(yintercept=0.30, lty="dashed")
+```
+
+For this dataset, flag samples with heterozygosity above 0.30.
+
+```{r}
+#identify likely contaminated sample
+contaminatedSample<-GTscore_individualSummary %>% filter(Heterozygosity>0.30) %>% pull(Sample)
+contaminatedSample
+
+```
+
+Now compare the samples flagged by heterozygosity with those whose imbalance score reaches 0.3. In this dataset, both screens identify the same three mixed samples.
+
+```{r sample-contamination-score}
+#plot histogram of contamination score
+ggplot()+geom_histogram(data=GTscore_individualSummary,aes(x=conScore),binwidth=0.02)+geom_vline(xintercept=0.3,lty="dashed")
+
+```
+
+List samples that meet the contamination score cutoff.
+
+```{r}
+#identify likely contaminated samples
+contaminatedSamples2<-GTscore_individualSummary %>% filter(conScore>=0.3) %>% pull(Sample)
+contaminatedSamples2
+
+```
+
+To inspect the allele counts for individual samples, generate one scatterplot per sample with the optional command. The examples below show three samples from the bundled count table.
+
+```{r sample-scatterplots, eval=FALSE}
+#Scatter Plots can show evidence of contamination or elevated ploidy
+plotGenotypes_sample(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', save_plot=TRUE, save_dir="scatterPlots_sample")
+#look at plots for samples, particularly for putatively contaminated samples identified by high heterozygosity
+```
+
+```{r sample-plot-helper, include=FALSE}
+show_sample <- function(id) {
+  plotGenotypes_sample(singleSNP_locusTable, singleSNP_alleleReads[, id, drop = FALSE],
+                       polyGenResults_singleSNP[, id, drop = FALSE], type = "scatter")
+}
+```
+
+For comparison, `KAROL05_0028` has a balance score of 0.075 and a heterozygosity of 0.232.
+
+```{r sample-KAROL05_0028, out.width="50%", echo=FALSE}
+show_sample("KAROL05_0028")
+```
+
+In `KGEOR05_0066`, the balance score is higher (0.182), although heterozygosity is similar (0.234). The pattern warrants a closer look for possible contamination.
+
+```{r sample-KGEOR05_0066, out.width="50%", echo=FALSE}
+show_sample("KGEOR05_0066")
+```
+
+This is one of the mixed samples I made by combining reads from two individuals.
+
+```{r sample-KAROL05_0009_KAROL05_0010, out.width="50%", echo=FALSE}
+show_sample("KAROL05_0009_KAROL05_0010")
+```
+
+#### Review loci with low call rates or high imbalance
+
+Flag SNPs with a call rate below 50% for possible removal.
+```{r}
+poorQualitySNPs<-singleSNP_summary %>% filter(GenotypeRate<0.5) %>% mutate(Locus_ID=as.character(Locus_ID)) %>% pull(Locus_ID)
+poorQualitySNPs
+```
+
+Use the optional command to make a scatterplot for each locus. These plots can reveal counting problems such as off-target reads or bias, as well as elevated ploidy.
+
+```{r locus-scatterplots, eval=FALSE}
+plotGenotypes(singleSNP_locusTable, prepared_singleSNP_reads, polyGenResults_singleSNP, type='scatter', save_plot=TRUE, save_dir="scatterPlots_loci")
+```
+
+The histogram uses 0.3 as a screening cutoff. You may want a different threshold for your data. Inspect scatterplots for loci with high scores, especially if only a few individuals were heterozygous. With so few calls to test, the score may give a poor picture of how well the locus performs.
+```{r locus-contamination-score, warning=FALSE}
+#loci with high contamination scores should have scatterplots examined to ensure genotypes look accurate
+singleSNP_summary %>% ggplot(data=.) + geom_histogram(aes(x=conScore),binwidth=0.01)+geom_vline(xintercept=0.3)
+```
+
+Compare imbalance with minor allele frequency. For loci with high values on both axes, examine the genotype clusters and the number of eligible balance tests before deciding whether to exclude the locus.
+
+```{r locus-contamination-maf, warning=FALSE}
+singleSNP_summary %>% ggplot(data=.) + geom_point(aes(x=conScore,y=minAF))
+
+```
+
+```{r}
+write.table(polyGenResults_singleSNP, file.path(example_output_dir, "polyGenResults_singleSNP.txt"),
+            quote=FALSE, sep="\t", col.names=NA)
+```
+
+```{r locus-plot-helper, include=FALSE}
+show_locus <- function(id) {
+  plotGenotypes(singleSNP_locusTable[singleSNP_locusTable$Locus_ID == id, ],
+                singleSNP_alleleReads[id, , drop = FALSE],
+                polyGenResults_singleSNP[id, , drop = FALSE], type = "scatter")
+}
+```
+
+The panel treats `RAD3524_86` as tetraploid. Its genotype clusters are consistent with a paralogous locus.
+
+```{r locus-RAD3524_86, out.width="50%", echo=FALSE}
+show_locus("RAD3524_86")
+```
+
+At `RAD20110_50`, the pattern suggests that off-target reads may contribute to the counts. Inspect the matched sequences to investigate this possibility.
+
+```{r locus-RAD20110_50, out.width="50%", echo=FALSE}
+show_locus("RAD20110_50")
+```
+
+At `Ots_crRAD24807-74_1`, 35 of 102 eligible calls depart from a 1:1 ratio. The locus may still be usable despite its high imbalance score.
+
+```{r locus-Ots_crRAD24807-74_1, out.width="50%", echo=FALSE}
+show_locus("Ots_crRAD24807-74_1")
+```
+
+## Export files
+
+You can filter the results after export or pass filters to `exportGenepop()` and `exportRubias()`. Use `sample_whitelist` or `locus_whitelist` to keep specific samples or loci. Use `sample_blacklist` or `locus_blacklist` to exclude them.
+
+#### Genepop format
+
+Write a Genepop file with all eligible samples and loci.
+```{r}
+#example with no filtering
+exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop.txt"))
+```
+
+Write a Genepop file that excludes the flagged loci and the three mixed samples.
+```{r}
+#example with poor quality loci and contaminated sample removed
+exportGenepop(polyGenResults_singleSNP,singleSNP_locusTable,
+              locus_blacklist=poorQualitySNPs,sample_blacklist=contaminatedSample,
+              filename=file.path(example_output_dir, "polyGenResults_singleSNP_genepop_filtered.txt"))
+```
+
+#### Rubias format
+
+For Rubias, set `sample_type` to `mixture` for a mixture sample or `reference` for a baseline sample. Use `repunit` for the reporting group, `collection` for the sample collection, and `indiv` for the individual name. Load metadata from a file or create it in R. Here, every sample is part of the mixture.
+```{r}
+sampleMetaData<-data.frame(sample_type="mixture",repunit=NA,collection="SSCK17P2",indiv=colnames(polyGenResults_singleSNP))
+head(sampleMetaData)
+```
+
+Write the Rubias file with all eligible samples and loci.
+```{r}
+exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias.txt"))
+```
+
+Write a filtered Rubias file that excludes the flagged loci and the three mixed samples.
+
+```{r}
+exportRubias(polyGenResults_singleSNP,singleSNP_locusTable,sampleMetaData,
+             locus_blacklist=poorQualitySNPs,sample_blacklist=contaminatedSample,
+             filename=file.path(example_output_dir, "polyGenResults_singleSNP_rubias_filtered.txt"))
+```

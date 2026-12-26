@@ -44,7 +44,9 @@ jobs:
       - name: Install diagnostic dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libexcel-writer-xlsx-perl
+          # RCurl needs curl-config to build the GenomeInfoDb dependency chain.
+          sudo apt-get install -y libcurl4-openssl-dev libexcel-writer-xlsx-perl
+          curl-config --version
           mkdir -p .deps
           export R_LIBS_USER="$PWD/.deps"
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
@@ -59,6 +61,8 @@ jobs:
             }
             BiocManager::install(c("Biostrings", "msa"), version="3.18", ask=FALSE, update=FALSE)
           '
+          # Package installation failures can be warnings. Test loading in a fresh R session.
+          Rscript --vanilla -e 'for (pkg in c("RCurl", "GenomeInfoDb", "Biostrings", "msa")) loadNamespace(pkg)'
       - name: Exercise alignment and workbook export
         run: GTSCORE_TEST_MSA=1 Rscript --vanilla tests/test-diagnostics.R
 

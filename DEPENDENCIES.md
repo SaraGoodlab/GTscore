@@ -38,7 +38,9 @@ Use `apptainer run GTscore.sif --help` for pipeline options. Keep the built SIF 
 
 ## Optional diagnostics
 
-Multiple-sequence alignment uses the Bioconductor packages Biostrings and msa. Use the Bioconductor release for your R version. The CI configuration uses Bioconductor 3.18 with R 4.3.3 and Rcpp 1.0.12 to build that release of msa. Workbook generation also requires the Perl module Excel::Writer::XLSX. On Debian and Ubuntu it is available as `libexcel-writer-xlsx-perl`. Pass `xlsx = FALSE` to `alignMatchedSeqs()` to produce FASTA and TSV output without the workbook. [Bioconductor msa](https://bioconductor.org/packages/msa/)
+Multiple-sequence alignment uses the Bioconductor packages `Biostrings` and [msa](https://bioconductor.org/packages/msa/). Use the Bioconductor release for your R version. The CI job uses Bioconductor 3.18 with R 4.3.3 and Rcpp 1.0.12.
+
+On Debian and Ubuntu, install `libcurl4-openssl-dev` before building the R dependencies from source. It provides `curl-config`, which `RCurl` needs during installation. Workbook export requires the Perl module `Excel::Writer::XLSX`, available as `libexcel-writer-xlsx-perl`. Pass `xlsx = FALSE` to `alignMatchedSeqs()` to write FASTA and TSV files without the workbook.
 
 ## Build the README and tutorial
 
